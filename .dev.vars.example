@@ -1,0 +1,11 @@
+# GitHub Fine-grained PAT：只授权要同步的 Fork；Contents Read and write、Metadata Read-only。
+GITHUB_TOKEN=github_pat_replace_with_your_fine_grained_token
+
+# 管理面板独立密码，建议至少 20 位随机字符；不是 GitHub 登录密码。
+ADMIN_PASSWORD=replace-with-a-long-random-admin-password
+
+# Cookie 签名密钥，至少 32 个字符，建议 48 个以上随机字符。
+SESSION_SECRET=replace-with-at-least-48-random-characters
+
+# 可选：Server酱³ SendKey；不使用手机通知时不需要添加此变量。
+SC3_SENDKEY=
