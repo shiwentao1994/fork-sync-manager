@@ -26,11 +26,6 @@ async function hmac(value, secret) {
   return base64UrlEncode(new Uint8Array(signature));
 }
 
-export function randomToken(bytes = 32) {
-  const random = crypto.getRandomValues(new Uint8Array(bytes));
-  return base64UrlEncode(random);
-}
-
 export function isValidSessionSecret(secret) {
   return typeof secret === "string" && secret.length >= 32;
 }
@@ -167,6 +162,3 @@ export function json(data, status = 200, headers = {}) {
   });
 }
 
-export function redirect(url, status = 302, headers = {}) {
-  return new Response(null, { status, headers: { Location: url, ...headers } });
-}
