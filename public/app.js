@@ -82,6 +82,7 @@ function localizedLogMessage(log) {
   const message = String(log.message || "");
   const hintIndex = message.indexOf("GitHub 提示：");
   if (hintIndex >= 0) return message.slice(0, hintIndex).trim() + " 请检查 PAT 授权权限。";
+  if (message.includes("GitHub 未找到仓库或当前 PAT 无权访问")) return "GitHub 未找到目标仓库，或当前 PAT 无权读取该仓库。";
   if (/[\u3400-\u9fff]/.test(message)) return message;
   const defaults = {
     success: "同步成功。",
