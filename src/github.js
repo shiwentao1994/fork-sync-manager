@@ -85,7 +85,7 @@ export async function githubRequest(path, token, options = {}) {
     const retryDelay = Number.isFinite(retryAfter) && retryAfter > 0
       ? retryAfter
       : retryAfterDateSeconds || resetDelay;
-    error.retryAfterSeconds = Math.min(6 * 60 * 60, retryDelay);
+    error.retryAfterSeconds = Math.max(0, Math.ceil(retryDelay));
     throw error;
   }
   return { status: response.status, data, headers: response.headers };
