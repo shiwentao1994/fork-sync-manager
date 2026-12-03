@@ -18,6 +18,7 @@ import {
 import {
   beijingDateKey,
   isAfterDailyEnqueueTime,
+  MANUAL_SYNC_BATCH_SIZE,
   queueRetryDelaySeconds,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
@@ -750,7 +751,7 @@ async function handleApi(request, env, url) {
     const repositories = await getTrackedRepositories(env, session);
     const body = await request.json().catch(() => ({}));
     const offset = Math.floor(Math.max(0, Math.min(repositories.length, Number(body.offset) || 0)));
-    const targets = repositories.slice(offset, offset + SYNC_QUEUE_BATCH_SIZE);
+    const targets = repositories.slice(offset, offset + MANUAL_SYNC_BATCH_SIZE);
     const fullRows = [];
     for (const item of targets) {
       const row = await env.DB.prepare(
