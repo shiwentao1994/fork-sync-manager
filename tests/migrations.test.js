@@ -55,7 +55,7 @@ test("全部 D1 migrations 可从空库执行并保留既有仓库和日志", ()
   const log = db.prepare(
     "SELECT trigger_type, status, message FROM sync_logs WHERE repository_id = ?",
   ).get(repo.id);
-  assert.deepEqual(log, {
+  assert.deepEqual({ ...log }, {
     trigger_type: "cron",
     status: "success",
     message: "迁移前历史日志",
