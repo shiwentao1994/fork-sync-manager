@@ -93,8 +93,8 @@ test("全部 D1 migrations 可从空库执行并保留既有仓库和日志", ()
   assert.equal(lockInsert.get("ip-hash", "token-a", 1100, "ip-hash", 1000, 1000).lock_token, "token-a");
   assert.equal(lockInsert.get("ip-hash", "token-b", 1100, "ip-hash", 1000, 1000), undefined);
   db.prepare("DELETE FROM login_attempt_locks WHERE ip_hash = ? AND lock_token = ?").run("ip-hash", "token-b");
-  assert.equal(lockInsert.get("ip-hash", "token-c", 1200, "ip-hash", 1100, 1100), undefined);
-  assert.equal(lockInsert.get("ip-hash", "token-d", 1200, "ip-hash", 1101, 1101).lock_token, "token-d");
+  assert.equal(lockInsert.get("ip-hash", "token-c", 1200, "ip-hash", 1100, 1100).lock_token, "token-c");
+  assert.equal(lockInsert.get("ip-hash", "token-d", 1200, "ip-hash", 1100, 1100), undefined);
 
 
   db.close();
