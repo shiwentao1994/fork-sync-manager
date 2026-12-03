@@ -22,6 +22,7 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
     "login_attempt_locks",
     "scheduler_locks",
     "scheduler_state",
+    "github_write_throttle",
     "sync_queue",
   ]) {
     assert.ok(tables.includes(table), "缺少数据表 " + table);
@@ -39,6 +40,11 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
   }
   assert.ok(!trackedColumns.includes("interval_minutes"));
   assert.ok(!trackedColumns.includes("next_check_at"));
+
+  const writeThrottleColumns = db.prepare("PRAGMA table_info(github_write_throttle)").all().map((row) => row.name);
+  for (const column of ["singleton_id", "next_allowed_at_ms", "updated_at"]) {
+    assert.ok(writeThrottleColumns.includes(column), "github_write_throttle 缺少字段 " + column);
+  }
 
   const schedulerStateColumns = db.prepare("PRAGMA table_info(scheduler_state)").all().map((row) => row.name);
   for (const column of ["state_key", "state_value", "updated_at"]) {
