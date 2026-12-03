@@ -14,8 +14,8 @@
 
 - 移除 GitHub App、OAuth 回调、App ID、私钥和安装步骤。
 - 改为 **GitHub Fine-grained Personal Access Token（细粒度个人访问令牌，Fine-grained PAT）**。
-- PAT 只保存在 Cloudflare Worker Secret \`GITHUB_TOKEN\`，不发送到浏览器，也不保存到 D1。
-- 用独立的 \`ADMIN_PASSWORD\` 登录面板；Worker 验证 PAT 并创建安全会话。
+- PAT 只保存在 Cloudflare Worker Secret `GITHUB_TOKEN`，不发送到浏览器，也不保存到 D1。
+- 用独立的 `ADMIN_PASSWORD` 登录面板；Worker 验证 PAT 并创建安全会话。
 - 新增登录失败限制：15 分钟窗口内连续输错 5 次，暂时锁定 15 分钟。
 - 保留自动同步、手动同步、同步日志、Server酱³ 成功/失败通知。
 - 保留每仓库 1、6、12、24 小时检查间隔；全局 Cron 每小时 UTC 整点运行。
@@ -25,9 +25,9 @@
 
 创建地址：[GitHub Fine-grained Personal Access Tokens](https://github.com/settings/personal-access-tokens/new)
 
-1. Token name：\`Fork Sync Manager\`。
+1. Token name：`Fork Sync Manager`。
 2. Expiration：建议 90 天或 1 年，并设置到期提醒。
-3. Resource owner：选择你的个人账号，例如 \`shiwentao1994\`。
+3. Resource owner：选择你的个人账号，例如 `shiwentao1994`。
 4. Repository access：选择 **Only select repositories**，只勾选需要自动同步的 Fork。
 5. Repository permissions：
    | 权限 | 设置 | 用途 |
@@ -37,7 +37,7 @@
    | 其他 | No access | 本项目不需要 |
 6. 生成令牌并复制。GitHub 通常只在生成时显示完整令牌。
 
-GitHub 官方文档确认，列出本人仓库需要 Metadata 只读；Merge Upstream / 内容写入需要 Contents 写入；查询当前用户的 \`GET /user\` 不需要额外权限。参见 [仓库 REST API](https://docs.github.com/en/rest/repos/repos) 和 [用户 REST API](https://docs.github.com/en/rest/users/users)。
+GitHub 官方文档确认，列出本人仓库需要 Metadata 只读；Merge Upstream / 内容写入需要 Contents 写入；查询当前用户的 `GET /user` 不需要额外权限。参见 [仓库 REST API](https://docs.github.com/en/rest/repos/repos) 和 [用户 REST API](https://docs.github.com/en/rest/users/users)。
 
 **私有上游：** 若 Fork 的上游本身是私有仓库，当前 GitHub 账号必须有上游读取权限，并且 PAT 也必须授权该私有上游仓库的读取。公开上游一般无需额外授权。
 
@@ -68,22 +68,23 @@ Cloudflare 官方限制：Deploy to Cloudflare 按钮只支持公开 GitHub/GitL
 1. 登录 Cloudflare。
 2. 按页面提示授权 Cloudflare 访问 GitHub。
 3. 选择 Cloudflare 账号。
-4. Cloudflare 会将源码复制到你的 GitHub 账号，目标仓库建议填写 \`fork-sync-manager-deploy\`。
-5. Worker 名称填写 \`fork-sync-manager\`。
+4. Cloudflare 会将源码复制到你的 GitHub 账号，目标仓库建议填写 `fork-sync-manager-deploy`。
+5. Worker 名称填写 `fork-sync-manager`。
 6. Root directory 留空。
-7. 若向导显示 Deploy command，接受预填的 \`npm run deploy\`。项目的 \`package.json\` 会执行 D1 迁移，然后执行 \`wrangler deploy\`。
-8. 确认并部署。
+7. Cloudflare 会从 `package.json` 自动检测自定义 `deploy` 脚本，并预填 `npm run deploy`。该脚本先执行 D1 迁移，再执行 `wrangler deploy`。
+8. 如果部署向导显示 `GITHUB_TOKEN`、`ADMIN_PASSWORD`、`SESSION_SECRET` 或 `SC3_SENDKEY` 等绑定配置项，可以在向导中按后文说明填写；若向导未显示这些项，则先完成部署，再按第 5 步在 Worker Settings 中添加 Secrets。
+9. 确认并部署。
 
 ### 第 4 步：自动创建 D1 并迁移数据库
 
-Deploy to Cloudflare 会读取 \`wrangler.jsonc\`，自动创建 D1 并回填新的数据库 ID。项目已声明 D1 绑定名称为 \`DB\`。Deploy 脚本会执行：
+Deploy to Cloudflare 会读取 `wrangler.jsonc`，自动创建 D1 并回填新的数据库 ID。项目已声明 D1 绑定名称为 `DB`。Deploy 脚本会执行：
 
-\`\`\`bash
+```bash
 wrangler d1 migrations apply DB --remote
 wrangler deploy
-\`\`\`
+```
 
-部署后可在 Cloudflare → Workers & Pages → fork-sync-manager → Settings → Bindings 确认 D1 绑定名称为 \`DB\`；Settings → Triggers 确认 Cron 为 \`0 * * * *\`。
+部署后可在 Cloudflare → Workers & Pages → fork-sync-manager → Settings → Bindings 确认 D1 绑定名称为 `DB`；Settings → Triggers 确认 Cron 为 `0 * * * *`。
 
 ### 第 5 步：配置 Cloudflare Secrets
 
@@ -91,10 +92,10 @@ wrangler deploy
 
 | Secret 名称 | 内容 |
 |---|---|
-| \`GITHUB_TOKEN\` | 刚创建的 Fine-grained PAT（通常以 \`github_pat_\` 开头） |
-| \`ADMIN_PASSWORD\` | 管理页面独立密码，建议至少 20 位随机字符 |
-| \`SESSION_SECRET\` | 至少 32 字符，建议 48 位以上随机值，用来签名会话 Cookie |
-| \`SC3_SENDKEY\` | 可选，Server酱³ 完整 SendKey |
+| `GITHUB_TOKEN` | 刚创建的 Fine-grained PAT（通常以 `github_pat_` 开头） |
+| `ADMIN_PASSWORD` | 管理页面独立密码，建议至少 20 位随机字符 |
+| `SESSION_SECRET` | 至少 32 字符，建议 48 位以上随机值，用来签名会话 Cookie |
+| `SC3_SENDKEY` | 可选，Server酱³ 完整 SendKey |
 
 逐项保存并部署。不要把真实密钥填进 GitHub 文件或提交记录。
 
@@ -102,17 +103,17 @@ wrangler deploy
 
 打开：
 
-\`\`\`text
+```text
 https://你的Worker域名/api/health
-\`\`\`
+```
 
 成功时返回：
 
-\`\`\`json
+```json
 {"ok":true,"missingSecrets":[],"authMode":"fine-grained-pat"}
-\`\`\`
+```
 
-如果 \`missingSecrets\` 不为空，回到 Worker Secrets 检查并保存对应值。
+如果 `missingSecrets` 不为空，回到 Worker Secrets 检查并保存对应值。
 
 ## 三、部署方式 B：保留当前 Private 仓库
 
@@ -122,44 +123,44 @@ https://你的Worker域名/api/health
 
 1. 打开 [Cloudflare Dashboard](https://dash.cloudflare.com/)。
 2. 进入 Storage & Databases → D1 SQL Database。
-3. 点击 Create database，名称填写 \`fork-sync-manager\`。
+3. 点击 Create database，名称填写 `fork-sync-manager`。
 4. 创建后复制 Database ID。
 
 ### 第 2 步：更新 wrangler.jsonc
 
 1. 打开 GitHub 私有仓库。
-2. 编辑根目录 \`wrangler.jsonc\`。
-3. 将 \`d1_databases\` 中的全零占位数据库 ID 替换成 Cloudflare 复制的真实 ID。
-4. 保留 \`binding: "DB"\`、\`database_name: "fork-sync-manager"\` 和 \`migrations_dir: "./migrations"\`。
-5. Commit changes 到 \`main\`。
+2. 编辑根目录 `wrangler.jsonc`。
+3. 将 `d1_databases` 中的全零占位数据库 ID 替换成 Cloudflare 复制的真实 ID。
+4. 保留 `binding: "DB"`、`database_name: "fork-sync-manager"` 和 `migrations_dir: "./migrations"`。
+5. Commit changes 到 `main`。
 
 ### 第 3 步：连接 Workers Builds
 
 1. Cloudflare → Workers & Pages → Create application。
 2. 选择 Workers → Connect to Git / Import a repository。
 3. 授权 Cloudflare GitHub App 访问你的 GitHub 私有仓库（这是 Cloudflare 读取源码的 Git 集成授权，不是本项目用于访问 GitHub API 的 GitHub App）。
-4. 选择 \`shiwentao1994/fork-sync-manager\` 和 \`main\` 分支。
+4. 选择 `shiwentao1994/fork-sync-manager` 和 `main` 分支。
 5. Root directory 留空。
 6. Build command 留空。
-7. Deploy command 填写 \`npm run deploy\`。
-8. Worker 名称填 \`fork-sync-manager\`，必须与 \`wrangler.jsonc\` 中的 \`name\` 一致。
+7. Deploy command 填写 `npm run deploy`。
+8. Worker 名称填 `fork-sync-manager`，必须与 `wrangler.jsonc` 中的 `name` 一致。
 9. Save and Deploy。
 
 ### 第 4 步：D1 迁移
 
-如果 Deploy command 已成功运行 \`npm run deploy\`，D1 migrations 会自动执行，无需再手工创建表。
+如果 Deploy command 已成功运行 `npm run deploy`，D1 migrations 会自动执行，无需再手工创建表。
 
-若需手动执行：Cloudflare → D1 → fork-sync-manager → Console，依次复制并执行 \`migrations/0001_init.sql\` 与 \`migrations/0002_auth_rate_limit.sql\` 的全部 SQL。
+若需手动执行：Cloudflare → D1 → fork-sync-manager → Console，依次复制并执行 `migrations/0001_init.sql` 与 `migrations/0002_auth_rate_limit.sql` 的全部 SQL。
 
 ### 第 5 步：添加 Secrets
 
-按部署方式 A 的第 5 步添加 \`GITHUB_TOKEN\`、\`ADMIN_PASSWORD\`、\`SESSION_SECRET\`，以及可选 \`SC3_SENDKEY\`。
+按部署方式 A 的第 5 步添加 `GITHUB_TOKEN`、`ADMIN_PASSWORD`、`SESSION_SECRET`，以及可选 `SC3_SENDKEY`。
 
 ## 四、首次使用
 
-1. 打开 Cloudflare 分配的 Worker 地址，例如 \`https://fork-sync-manager.你的账号.workers.dev/\`。
-2. 输入 Cloudflare Secret 中设置的 \`ADMIN_PASSWORD\` 登录。
-3. Worker 会在服务器端用 \`GITHUB_TOKEN\` 请求 GitHub \`/user\` 验证令牌，页面不会接触 PAT。
+1. 打开 Cloudflare 分配的 Worker 地址，例如 `https://fork-sync-manager.你的账号.workers.dev/`。
+2. 输入 Cloudflare Secret 中设置的 `ADMIN_PASSWORD` 登录。
+3. Worker 会在服务器端用 `GITHUB_TOKEN` 请求 GitHub `/user` 验证令牌，页面不会接触 PAT。
 4. 点击「从 GitHub 选择仓库」。
 5. 勾选需要管理的 Fork，点击「添加所选仓库」。
 6. 对每个仓库开启自动同步，选择 1、6、12 或 24 小时。
@@ -170,22 +171,22 @@ https://你的Worker域名/api/health
 ## 五、同步方式与边界
 
 - 使用 GitHub Compare API 比较上游和 Fork 的默认分支。
-- 只有上游确实领先时，才调用 \`POST /repos/{owner}/{repo}/merge-upstream\`。
+- 只有上游确实领先时，才调用 `POST /repos/{owner}/{repo}/merge-upstream`。
 - GitHub 执行快进同步；不 Force Push，不覆盖 Fork 中的独有提交。
 - HTTP 409 记录为同步冲突并推送失败通知，不会误报为「已是最新」。
 - 无更新和任务锁定跳过不推送；同步成功、冲突、执行失败通过 Server酱³ 通知。
 - D1 日志保留最近 90 天。
 - Cron 每小时 UTC 整点运行，每轮最多自动处理 10 个到期仓库；超过 10 个的会在后续调度继续处理。
-- 令牌过期或撤销后，在 GitHub 重新生成 PAT，并在 Cloudflare 更新 Secret \`GITHUB_TOKEN\`。
+- 令牌过期或撤销后，在 GitHub 重新生成 PAT，并在 Cloudflare 更新 Secret `GITHUB_TOKEN`。
 - 登录失败限制：15 分钟窗口内连续 5 次输错，锁定 15 分钟。
 
 ## 六、从 v0.3 升级
 
 1. 备份 Cloudflare D1。
 2. 更新 Worker 代码并部署 v0.4。
-3. 部署脚本会运行 \`0002_auth_rate_limit.sql\`，建立登录限流表，并将旧 GitHub App 单用户数据关联迁移到 PAT 内部账户编号 -1。
-4. 新增 Cloudflare Secrets：\`GITHUB_TOKEN\`、\`ADMIN_PASSWORD\`。原 \`SESSION_SECRET\` 和可选 \`SC3_SENDKEY\` 可继续使用。
-5. 使用新管理员密码登录。确认新版本正常后，可删除旧的 \`GITHUB_APP_*\` Secrets。
+3. 部署脚本会运行 `0002_auth_rate_limit.sql`，建立登录限流表，并将旧 GitHub App 单用户数据关联迁移到 PAT 内部账户编号 -1。
+4. 新增 Cloudflare Secrets：`GITHUB_TOKEN`、`ADMIN_PASSWORD`。原 `SESSION_SECRET` 和可选 `SC3_SENDKEY` 可继续使用。
+5. 使用新管理员密码登录。确认新版本正常后，可删除旧的 `GITHUB_APP_*` Secrets。
 
 本版本是单用户个人账号设计，不支持多用户共享同一套 Worker。
 
