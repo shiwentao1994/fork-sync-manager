@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { user: null, repositories: [], forks: [], notification: null, busy: false };
+const state = { user: null, repositories: [], forks: [], forkDiagnostics: null, notification: null, busy: false };
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -160,6 +160,7 @@ async function loadForkPicker() {
   try {
     const data = await api("/api/github/forks");
     state.forks = data.repositories || [];
+    state.forkDiagnostics = data.diagnostics || null;
     renderForkPicker();
   } catch (error) {
     $("#fork-list").innerHTML = '<div class="empty-state">' + escapeHtml(error.message) + '</div>';
@@ -168,8 +169,31 @@ async function loadForkPicker() {
 
 function renderForkPicker() {
   const container = $("#fork-list");
+  const diagnostics = state.forkDiagnostics || {};
+  const visible = Number(diagnostics.visible_repository_count || 0);
+  const forkCount = Number(diagnostics.fork_flag_count || 0);
+  const resolved = Number(diagnostics.resolved_fork_count || 0);
+  const diagnosticBox = $("#fork-diagnostics");
+  let diagnosis = "GitHub 当前返回 " + visible + " 个仓库，其中识别到 " + forkCount + " 个 Fork，可读取上游信息的 " + resolved + " 个。";
+  if (visible === 0) {
+    diagnosis += " 当前 PAT 没有列出任何本人仓库。请检查 Resource owner 是否为 Fork 所属账号，以及 Repository access 是否包含目标 Fork。";
+  } else if (forkCount === 0) {
+    diagnosis += " 当前授权范围内没有被 GitHub 标记为 Fork 的仓库。注意：fork-sync-manager 管理器自身不是 Fork，不会出现在这里。请把实际 Fork 的仓库加入 PAT 的 Only select repositories。";
+  } else if (resolved === 0) {
+    diagnosis += " GitHub 已标记 Fork，但未能读取上游 parent 信息。请检查 PAT 的 Metadata 读取权限，以及下方列出的仓库是否仍保留 Fork 关系。";
+  }
+  const unresolved = Array.isArray(diagnostics.unresolved_forks) ? diagnostics.unresolved_forks : [];
+  if (unresolved.length) {
+    diagnosis += "<br><br>未能读取上游信息的仓库：<br>" + unresolved.map((item) =>
+      escapeHtml(item.full_name + "：" + item.reason)
+    ).join("<br>");
+  }
+  diagnosticBox.innerHTML = '<div class="diagnostic-summary">' + escapeHtml("诊断结果") + "：" + diagnosis + '</div>' +
+    '<div class="diagnostic-help">PAT 设置入口：<a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noreferrer">GitHub Fine-grained tokens</a>。请使用下方最小权限配置。</div>';
+  diagnosticBox.hidden = false;
+
   if (!state.forks.length) {
-    container.innerHTML = '<div class="empty-state">当前 Fine-grained PAT 授权范围内没有可导入的分叉仓库。</div>';
+    container.innerHTML = '<div class="empty-state">当前没有可导入的 Fork。请根据上方诊断结果检查 PAT 授权范围和仓库 Fork 状态。</div>';
     updateSelectedCount();
     return;
   }
