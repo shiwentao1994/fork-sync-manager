@@ -47,9 +47,11 @@ https://deploy.workers.cloudflare.com/?url=https://github.com/你的用户名/�
 
 Fine-grained PAT 创建入口：[GitHub Personal Access Tokens](https://github.com/settings/personal-access-tokens/new)。
 
+> **数据库说明：** 当前版本已将历史迁移整理为单份初始结构脚本，适用于全新创建的空 D1 数据库。重新部署时，请确认 Worker 的 D1 绑定指向这次新建的数据库。不要把这份初始化脚本直接用于仍保存旧数据的 D1；旧数据库需要保留原迁移链或先备份、导出数据后再迁移。
+
 ### 完成初始化
 
-1. 等待 Cloudflare 首次构建和部署成功。项目的部署脚本会自动执行 D1 数据库迁移（包括持久化同步队列表），再发布 Worker，无需手工建表。
+1. 等待 Cloudflare 首次构建和部署成功。项目会自动执行一份完整的 D1 初始结构脚本，创建账号、仓库、日志、登录限流和同步队列表，再发布 Worker，无需手工建表。
 2. 打开 Cloudflare 分配的 Worker 域名，使用 `ADMIN_PASSWORD` 登录。
 3. 点击「从 GitHub 选择仓库」，添加需要管理的 Fork。
 4. 为需要自动更新的仓库开启「自动同步」。每天北京时间 12:00 入队，Worker 每 5 分钟最多处理 4 个任务；任务较多时会在后续调度继续处理。
