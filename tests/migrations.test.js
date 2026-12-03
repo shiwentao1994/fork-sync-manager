@@ -42,7 +42,7 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
   assert.ok(!trackedColumns.includes("next_check_at"));
 
   const writeThrottleColumns = db.prepare("PRAGMA table_info(github_write_throttle)").all().map((row) => row.name);
-  for (const column of ["singleton_id", "next_allowed_at_ms", "updated_at"]) {
+  for (const column of ["singleton_id", "lock_until_ms", "lock_token", "updated_at"]) {
     assert.ok(writeThrottleColumns.includes(column), "github_write_throttle 缺少字段 " + column);
   }
 
