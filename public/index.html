@@ -18,7 +18,7 @@
         <span><strong>分叉仓库</strong><small>自动同步管理</small></span>
       </a>
       <div class="topbar-right">
-        <span id="connection-status" class="connection"><i></i> 尚未连接</span>
+        <span id="connection-status" class="connection"><i></i> GitHub PAT 未连接</span>
         <div id="user-area" class="user-area" hidden>
           <img id="user-avatar" class="avatar" alt="GitHub 用户头像">
           <span id="user-login"></span>
@@ -34,12 +34,13 @@
         <div class="login-copy">
           <div class="eyebrow">无服务器运行 · GitHub 自动化</div>
           <h1>让你的分叉仓库<br><span>始终跟上游保持同步。</span></h1>
-          <p>连接 GitHub，选择需要管理的分叉仓库。由 Cloudflare Workers 每小时检查一次，并按照每个仓库单独设置的频率，调用 GitHub 接口直接快进同步。</p>
-          <a class="button button-primary button-large" href="/auth/login">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.06c-3.1.67-3.76-1.32-3.76-1.32-.5-1.29-1.23-1.63-1.23-1.63-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1 1.9.73 2.32 1.63.18-.73.68-1.38 1.35-1.75-2.48-.28-5.08-1.24-5.08-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.95 0 0 .94-.3 3.06 1.15a10.6 10.6 0 0 1 5.57 0c2.12-1.45 3.05-1.15 3.05-1.15.61 1.53.23 2.67.12 2.95.72.78 1.15 1.78 1.15 3 0 4.29-2.6 5.23-5.1 5.51.4.35.76 1.02.76 2.05V22c0 .29.2.63.77.52A11.1 11.1 0 0 0 12 .9Z"/></svg>
-            使用 GitHub 账号登录
-          </a>
-          <div class="login-footnote"><span class="dot-green"></span> 仓库授权和短期同步令牌由 GitHub 应用安全管理</div>
+          <p>使用管理员密码进入控制台。GitHub Fine-grained PAT 只保存在 Cloudflare Worker 加密变量中，网页不会读取或保存令牌。</p>
+          <form id="login-form" class="login-form">
+            <label class="field-label" for="admin-password">管理员密码</label>
+            <input id="admin-password" name="password" type="password" class="text-input" autocomplete="current-password" minlength="20" required placeholder="输入部署时设置的管理员密码（建议 20 位以上）">
+            <button class="button button-primary button-large" type="submit">登录管理面板</button>
+          </form>
+          <div class="login-footnote"><span class="dot-green"></span> GitHub 访问使用 Fine-grained PAT，权限仅限你选择的仓库</div>
         </div>
         <div class="login-preview card">
           <div class="preview-head"><span>同步概览示意</span><span class="live-pill">示意数据</span></div>
@@ -51,18 +52,7 @@
           <div class="preview-row"><span class="repo-icon">仓</span><span><b>example/project</b><small>上游：owner/project</small></span><em class="status-ok">已同步</em></div>
           <div class="preview-row"><span class="repo-icon">仓</span><span><b>example/another</b><small>检测到 4 个新提交</small></span><em class="status-wait">待同步</em></div>
           <div class="preview-row"><span class="repo-icon">仓</span><span><b>example/tool</b><small>上次检查：约 1 小时前</small></span><em class="status-ok">已同步</em></div>
-          <p class="preview-note">登录后会显示你自己的仓库和真实执行记录。此处为界面示意。</p>
-        </div>
-      </section>
-
-      <section id="install-view" class="install-view" hidden>
-        <div class="install-card card">
-          <div class="install-icon">↗</div>
-          <div class="eyebrow">首次授权设置</div>
-          <h1>安装 GitHub 应用</h1>
-          <p>先将本应用安装到你的 GitHub 个人账号，并选择允许它管理的仓库。只需要授予仓库元数据读取和代码内容读取、写入权限。</p>
-          <a id="install-link" class="button button-primary" href="/auth/install">安装 GitHub 应用</a>
-          <div class="install-note">安装完成后 GitHub 会自动带你返回此页面。目前版本支持个人账号安装，暂不支持组织账号。</div>
+          <p class="preview-note">登录后会显示 PAT 授权范围内的 Fork 仓库和真实执行记录。此处为界面示意。</p>
         </div>
       </section>
 
@@ -74,7 +64,7 @@
             <p>选择要跟踪的仓库。调度器每小时运行一次，每个仓库可以单独设置检查频率。</p>
           </div>
           <div class="heading-actions">
-            <a id="manage-installation-link" class="button button-secondary" href="https://github.com/settings/installations" target="_blank" rel="noreferrer">管理 GitHub 授权</a>
+            <a id="manage-installation-link" class="button button-secondary" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noreferrer">管理 GitHub Fine-grained PAT</a>
             <button id="refresh-button" class="button button-secondary">↻ 刷新</button>
             <button id="sync-all-button" class="button button-primary">立即同步全部</button>
           </div>
@@ -97,7 +87,7 @@
 
         <section id="picker-card" class="section-card card" hidden>
           <div class="section-heading">
-            <div><h2>选择要管理的分叉仓库</h2><p>这里只显示当前 GitHub 应用已获授权、且仍保留上游关系的仓库。</p></div>
+            <div><h2>选择要管理的分叉仓库</h2><p>这里只显示 Fine-grained PAT 授权范围内、且仍保留上游关系的仓库。</p></div>
             <button id="close-picker-button" class="button button-ghost">收起</button>
           </div>
           <div id="fork-list" class="fork-list"><div class="empty-state">正在读取 GitHub 仓库…</div></div>
