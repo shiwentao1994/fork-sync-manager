@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import worker from "../src/index.js";
+
+const migrationFiles = [
+  "0001_init.sql",
+  "0002_auth_rate_limit.sql",
+  "0003_manual_check.sql",
+  "0004_intervals_2h_3h.sql",
+  "0005_daily_noon_schedule.sql",
+  "0006_persistent_sync_queue.sql",
+  "0007_login_attempt_lock.sql",
+];
+
+function createD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON");
+  for (const file of migrationFiles) {
+    sqlite.exec(readFileSync(new URL("../migrations/" + file, import.meta.url), "utf8"));
+  }
+  return {
+    sqlite,
+    prepare(sql) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        first() { return sqlite.prepare(sql).get(...params) ?? null; },
+        all() { return { results: sqlite.prepare(sql).all(...params) }; },
+        run() {
+          const result = sqlite.prepare(sql).run(...params);
+          return { meta: { changes: Number(result.changes) } };
+        },
+      };
+    },
+  };
+}
+
+test("Worker Cron 每轮最多处理 4 个队列任务，剩余任务留待后续调度", async () => {
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(101, "queue-test", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "queue-test", "User", 101);
+
+  const insertRepo = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  );
+  for (let i = 1; i <= 6; i++) {
+    insertRepo.run(-1, 9000 + i, "queue-test", "fork-" + i, "queue-test/fork-" + i,
+      "upstream", "project-" + i, "main", "main", 1);
+  }
+  insertRepo.run(-1, 9999, "queue-test", "paused", "queue-test/paused",
+    "upstream", "paused", "main", "main", 0);
+
+  const originalFetch = globalThis.fetch;
+  let compareCalls = 0;
+  globalThis.fetch = async (_url, init) => {
+    compareCalls++;
+    assert.equal(init.method || "GET", "GET");
+    return new Response(JSON.stringify({ ahead_by: 0, behind_by: 0 }), { status: 200 });
+  };
+
+  try {
+    const tasks = [];
+    await worker.scheduled(
+      { scheduledTime: Date.parse("2026-12-03T04:00:00.000Z") },
+      { DB, GITHUB_TOKEN: "test-token" },
+      { waitUntil(promise) { tasks.push(promise); } },
+    );
+    await Promise.all(tasks);
+
+    assert.equal(compareCalls, 4);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue").get().count, 6);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'completed'").get().count, 4);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'pending'").get().count, 2);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE repository_id = (SELECT id FROM tracked_repositories WHERE repo_name = 'paused')").get().count, 0);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_logs WHERE status = 'up_to_date'").get().count, 4);
+    assert.deepEqual(DB.sqlite.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+test("Worker API 不接受使用弱 SESSION_SECRET 签名的会话", async () => {
+  const response = await worker.fetch(
+    new Request("https://example.workers.dev/api/me"),
+    { SESSION_SECRET: "too-short" },
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { user: null, installation: null });
+});
