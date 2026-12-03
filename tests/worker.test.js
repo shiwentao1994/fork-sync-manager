@@ -4,15 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
 
-const migrationFiles = [
-  "0001_init.sql",
-  "0002_auth_rate_limit.sql",
-  "0003_manual_check.sql",
-  "0004_intervals_2h_3h.sql",
-  "0005_daily_noon_schedule.sql",
-  "0006_persistent_sync_queue.sql",
-  "0007_login_attempt_lock.sql",
-];
+const migrationFiles = ["0001_initial_schema.sql"];
 
 function createD1() {
   const sqlite = new DatabaseSync(":memory:");
