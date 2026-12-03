@@ -24,7 +24,9 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shiwentao1994/fork-sync-manager)
 
-点击上方 **Deploy to Cloudflare** 按钮，登录 Cloudflare 并按页面提示授权 GitHub。Cloudflare 会将项目复制到你的 GitHub 账号，创建对应的 Workers Builds 项目，并自动创建和绑定所需的 D1 数据库。部署完成后，后续向该项目代码仓库的生产分支提交更新，Cloudflare 会自动构建和部署。
+点击上方 **Deploy to Cloudflare** 按钮，登录 Cloudflare 并按页面提示授权 GitHub。Cloudflare 会将项目复制到你的 GitHub 账号，创建对应的 Workers Builds 项目，并自动创建和绑定所需的 D1 数据库。项目的 `package.json` 已提供 `deploy` 脚本；Cloudflare 会识别并预填 `npm run deploy`，先执行 `wrangler d1 migrations apply DB --remote` 创建完整数据表，再发布 Worker。部署完成后，后续向该项目代码仓库的生产分支提交更新，Cloudflare 会自动构建和部署。
+
+**从 Workers & Pages 手动连接 GitHub 仓库：** 请将 Deploy command（部署命令）设为 `npm run deploy`，不要使用默认的 `npx wrangler deploy`，否则不会先执行 D1 初始化迁移。若没有通过 Deploy to Cloudflare 自动创建数据库，则需先手动创建 D1、将其 ID 填入 `wrangler.jsonc`，并确认绑定名为 `DB`。
 
 > Deploy to Cloudflare 要求作为部署来源的 GitHub 仓库为公开仓库。本项目主仓库目前为公开仓库，可以直接使用上方按钮。
 
