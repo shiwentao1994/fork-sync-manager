@@ -413,6 +413,29 @@ async function enqueueDailySyncJobs(env, scheduleDate) {
   return Number(result.meta && result.meta.changes) || 0;
 }
 
+async function ensureDailySchedule(env, scheduleDate) {
+  if (!scheduleDate) return 0;
+  const state = await env.DB.prepare(
+    "SELECT state_value FROM scheduler_state WHERE state_key = 'daily_enqueue_date'",
+  ).first();
+  if (state?.state_value === scheduleDate) return 0;
+
+  // Mark the day only after enqueue and maintenance succeed. If a run is interrupted,
+  // the next minute safely retries; the queue's UNIQUE key makes enqueue idempotent.
+  const queued = await enqueueDailySyncJobs(env, scheduleDate);
+  await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
+  await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(nowSeconds() - 24 * 60 * 60).run();
+  await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(nowSeconds()).run();
+  await env.DB.prepare(
+    "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value, updated_at) VALUES ('daily_enqueue_date', ?, ?) " +
+    "ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = excluded.updated_at",
+  ).bind(scheduleDate, new Date().toISOString()).run();
+  return queued;
+}
+
 async function claimQueueJob(env, queueId) {
   const now = nowSeconds();
   const leaseToken = crypto.randomUUID();
@@ -507,19 +530,15 @@ async function releaseQueueProcessorLock(env, lockToken) {
   ).bind(new Date().toISOString(), lockToken).run();
 }
 
-async function processSyncQueue(env) {
+async function processSyncQueue(env, scheduleDate = null) {
   const processorLockToken = await acquireQueueProcessorLock(env);
   if (!processorLockToken) return;
   try {
-    const now = nowSeconds();
-    await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
-    await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(now - 24 * 60 * 60).run();
-    await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(now).run();
-    await env.DB.prepare(
-      "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
-    ).run();
+    const queued = await ensureDailySchedule(env, scheduleDate);
+    if (queued > 0) console.info("已创建每日自动同步队列", { scheduleDate, queued });
 
-    // 最后一次尝试期间 Worker 若意外中断，到期后直接标记失败，不再超出最大尝试次数。
+    const now = nowSeconds();
+    // 此状态需要每分钟检查：最后一次尝试期间 Worker 若中断，到期后标记失败。
     await env.DB.prepare(
       "UPDATE sync_queue SET status = 'failed', result_status = 'error', lease_until = NULL, " +
       "lease_token = NULL, last_error = COALESCE(last_error, '任务执行超时且已达到最大尝试次数。'), updated_at = ? " +
@@ -571,14 +590,12 @@ async function processSyncQueue(env) {
 }
 async function processScheduledTasks(controller, env) {
   const scheduledTime = Number(controller && controller.scheduledTime) || Date.now();
-  const scheduleDate = beijingDateKey(new Date(scheduledTime));
-  // 每个 5 分钟调度在北京时间中午及之后都尝试入队；唯一约束负责去重，
-  // Worker 若恰好在 12:00 不可用，也会在恢复后的下一轮调度补建当天任务。
-  if (isAfterDailyEnqueueTime(scheduledTime)) {
-    const count = await enqueueDailySyncJobs(env, scheduleDate);
-    if (count > 0) console.info("已创建每日自动同步队列", { scheduleDate, queued: count });
-  }
-  await processSyncQueue(env);
+  const scheduleDate = isAfterDailyEnqueueTime(scheduledTime)
+    ? beijingDateKey(new Date(scheduledTime))
+    : null;
+  // 中午之后每分钟检查当天是否已完成入队。D1 状态表保证当天只扫描一次；
+  // 若 12:00 的 Cron 未运行成功，后续分钟会补建任务。
+  await processSyncQueue(env, scheduleDate);
 }
 
 async function handleAuth(request, env) {
@@ -791,6 +808,13 @@ async function handleApi(request, env, url) {
     await env.DB.prepare(
       "UPDATE tracked_repositories SET auto_sync = ?, updated_at = ? WHERE id = ?",
     ).bind(autoSync, new Date().toISOString(), repo.id).run();
+    if (autoSync === 1 && Number(repo.auto_sync) !== 1 && isAfterDailyEnqueueTime(Date.now())) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO sync_queue (repository_id, schedule_date, status, attempts, available_at) " +
+        "SELECT id, ?, 'pending', 0, ? FROM tracked_repositories " +
+        "WHERE id = ? AND installation_id = ? AND auto_sync = 1",
+      ).bind(beijingDateKey(), nowSeconds(), repo.id, PAT_INSTALLATION_ID).run();
+    }
     return json({ ok: true });
   }
 
@@ -829,18 +853,6 @@ async function handleApi(request, env, url) {
       "WHERE r.installation_id = ? ORDER BY l.id DESC LIMIT ?",
     ).bind(installation.installation_id, limit).all();
     return json({ logs: result.results || [] });
-  }
-
-  if (pathname === "/api/dashboard" && method === "GET") {
-    const repositories = await getTrackedRepositories(env, session);
-    const installation = await installationForUser(env, session);
-    const stats = {
-      total: repositories.length,
-      enabled: repositories.filter((repo) => Number(repo.auto_sync) === 1).length,
-      conflicts: repositories.filter((repo) => repo.last_status === "conflict").length,
-      errors: repositories.filter((repo) => repo.last_status === "error").length,
-    };
-    return json({ stats, account: installation && installation.account_login || null });
   }
 
   return json({ error: "API 路由不存在。" }, 404);
