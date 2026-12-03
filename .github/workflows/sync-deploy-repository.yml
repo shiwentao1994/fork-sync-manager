@@ -1,0 +1,52 @@
+name: Sync to Cloudflare deployment repository
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-cloudflare-deploy-repository
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+
+      - name: Checkout deployment repository
+        uses: actions/checkout@v4
+        with:
+          repository: shiwentao1994/fork-sync-manager-deploy
+          ref: main
+          token: ${{ secrets.DEPLOY_REPO_TOKEN }}
+          path: deploy-repo
+
+      - name: Sync source files while preserving deployment configuration
+        shell: bash
+        run: |
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='wrangler.jsonc' \
+            --exclude='.github/workflows/' \
+            --exclude='/deploy-repo/' \
+            ./ deploy-repo/
+
+      - name: Commit and push deployment update
+        shell: bash
+        run: |
+          git -C deploy-repo config user.name "github-actions[bot]"
+          git -C deploy-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C deploy-repo add -A
+          if git -C deploy-repo diff --cached --quiet; then
+            echo "No source changes to sync."
+            exit 0
+          fi
+          git -C deploy-repo commit -m "chore: sync from fork-sync-manager"
+          git -C deploy-repo push origin HEAD:main
