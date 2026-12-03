@@ -15,7 +15,7 @@ export function getServerChanEndpoint(sendkey) {
  * 官方接口地址：https://<uid>.push.ft07.com/send/<sendkey>.send
  * UID 编码在 SendKey 前缀 sctp{uid}t... 中。
  */
-export async function sendServerChanNotification(env, { title, desp, tags = "分叉仓库同步", short = "分叉仓库自动同步管理器" }) {
+export async function sendServerChanNotification(env, { title, desp, tags = "Fork", short = "分叉仓库自动同步管理器" }) {
   if (!env.SC3_SENDKEY) {
     return { ok: false, skipped: true, message: "未配置 SC3_SENDKEY" };
   }
@@ -29,7 +29,7 @@ export async function sendServerChanNotification(env, { title, desp, tags = "分
       body: JSON.stringify({
         title: String(title || "分叉仓库自动同步管理器").slice(0, 100),
         desp: String(desp || "").slice(0, 8000),
-        tags: String(tags || "分叉仓库同步").slice(0, 100),
+        tags: String(tags || "Fork").slice(0, 100),
         short: String(short || "分叉仓库自动同步管理器").slice(0, 120),
       }),
       signal: AbortSignal.timeout(10_000),
