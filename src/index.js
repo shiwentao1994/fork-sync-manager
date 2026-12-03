@@ -22,10 +22,12 @@ import {
   isAfterDailyEnqueueTime,
   MANUAL_SYNC_BATCH_SIZE,
   queueRetryDelaySeconds,
+  SYNC_MUTATION_DELAY_MS,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
   SYNC_QUEUE_LEASE_SECONDS,
   SYNC_QUEUE_MAX_ATTEMPTS,
+  SYNC_QUEUE_RUN_LEASE_SECONDS,
 } from "./scheduling.js";
 
 const LOCK_SECONDS = 180;
@@ -36,6 +38,10 @@ const LOGIN_LOCK_SECONDS = 15 * 60;
 
 function nowSeconds() {
   return Math.floor(Date.now() / 1000);
+}
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 export function formatBeijingTime(date = new Date()) {
@@ -335,6 +341,8 @@ async function syncRepository(env, repo, triggerType) {
     }
 
     try {
+      // GitHub 建议写操作之间至少间隔 1 秒；队列与批量手动同步均按顺序执行。
+      await sleep(SYNC_MUTATION_DELAY_MS);
       const synced = await mergeUpstream(env.GITHUB_TOKEN, repo);
       const message = "同步成功，已将上游的 " + behindBy + " 个新提交快进合并到 Fork。";
       await insertSyncLog(env, repo, triggerType, "success", message, {
@@ -480,62 +488,93 @@ async function settleQueueJob(env, job, result) {
   ).run();
 }
 
-async function processSyncQueue(env) {
+async function acquireQueueProcessorLock(env) {
   const now = nowSeconds();
-  await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
-  await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(now - 24 * 60 * 60).run();
-  await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(now).run();
+  const lockToken = crypto.randomUUID();
   await env.DB.prepare(
-    "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
+    "INSERT OR IGNORE INTO scheduler_locks (lock_name) VALUES ('sync_queue')",
   ).run();
-
-  // 最后一次尝试期间 Worker 若意外中断，到期后直接标记失败，不再超出最大尝试次数。
-  await env.DB.prepare(
-    "UPDATE sync_queue SET status = 'failed', result_status = 'error', lease_until = NULL, " +
-    "lease_token = NULL, last_error = COALESCE(last_error, '任务执行超时且已达到最大尝试次数。'), updated_at = ? " +
-    "WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts >= ?",
-  ).bind(new Date().toISOString(), now, SYNC_QUEUE_MAX_ATTEMPTS).run();
-
-  const candidates = await env.DB.prepare(
-    "SELECT id FROM sync_queue WHERE " +
-    "(status = 'pending' AND available_at <= ?) OR " +
-    "(status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts < ?) " +
-    "ORDER BY id ASC LIMIT ?",
-  ).bind(now, now, SYNC_QUEUE_MAX_ATTEMPTS, SYNC_QUEUE_BATCH_SIZE).all();
-
-  for (const candidate of candidates.results || []) {
-    const job = await claimQueueJob(env, candidate.id);
-    if (!job) continue;
-
-    if (Number(job.auto_sync) !== 1) {
-      await settleQueueJob(env, job, {
-        status: "skipped",
-        completed: true,
-        message: "仓库已暂停自动同步，已取消本次排队任务。",
-      });
-      continue;
-    }
-
-    try {
-      const result = await syncRepository(env, job, "cron");
-      await settleQueueJob(env, job, result);
-    } catch (error) {
-      const retryable = Boolean(error.retryable);
-      await settleQueueJob(env, job, {
-        status: "error",
-        retryable,
-        retryAfterSeconds: Number(error.retryAfterSeconds) || 0,
-        message: "队列任务异常：" + (error.message || "未知错误"),
-      });
-      console.error("自动同步队列任务异常", {
-        repository: job.full_name,
-        attempt: job.attempts,
-        message: error.message || "未知错误",
-      });
-    }
-  }
+  const result = await env.DB.prepare(
+    "UPDATE scheduler_locks SET lock_token = ?, locked_until = ?, updated_at = ? " +
+    "WHERE lock_name = 'sync_queue' AND (locked_until IS NULL OR locked_until <= ?)",
+  ).bind(
+    lockToken,
+    now + SYNC_QUEUE_RUN_LEASE_SECONDS,
+    new Date().toISOString(),
+    now,
+  ).run();
+  return Number(result.meta && result.meta.changes) > 0 ? lockToken : null;
 }
 
+async function releaseQueueProcessorLock(env, lockToken) {
+  await env.DB.prepare(
+    "UPDATE scheduler_locks SET lock_token = NULL, locked_until = NULL, updated_at = ? " +
+    "WHERE lock_name = 'sync_queue' AND lock_token = ?",
+  ).bind(new Date().toISOString(), lockToken).run();
+}
+
+async function processSyncQueue(env) {
+  const processorLockToken = await acquireQueueProcessorLock(env);
+  if (!processorLockToken) return;
+  try {
+    const now = nowSeconds();
+    await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
+    await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(now - 24 * 60 * 60).run();
+    await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(now).run();
+    await env.DB.prepare(
+      "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
+    ).run();
+
+    // 最后一次尝试期间 Worker 若意外中断，到期后直接标记失败，不再超出最大尝试次数。
+    await env.DB.prepare(
+      "UPDATE sync_queue SET status = 'failed', result_status = 'error', lease_until = NULL, " +
+      "lease_token = NULL, last_error = COALESCE(last_error, '任务执行超时且已达到最大尝试次数。'), updated_at = ? " +
+      "WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts >= ?",
+    ).bind(new Date().toISOString(), now, SYNC_QUEUE_MAX_ATTEMPTS).run();
+
+    const candidates = await env.DB.prepare(
+      "SELECT id FROM sync_queue WHERE " +
+      "(status = 'pending' AND available_at <= ?) OR " +
+      "(status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts < ?) " +
+      "ORDER BY id ASC LIMIT ?",
+    ).bind(now, now, SYNC_QUEUE_MAX_ATTEMPTS, SYNC_QUEUE_BATCH_SIZE).all();
+
+    for (const candidate of candidates.results || []) {
+      const job = await claimQueueJob(env, candidate.id);
+      if (!job) continue;
+
+      if (Number(job.auto_sync) !== 1) {
+        await settleQueueJob(env, job, {
+          status: "skipped",
+          completed: true,
+          message: "仓库已暂停自动同步，已取消本次排队任务。",
+        });
+        continue;
+      }
+
+      try {
+        const result = await syncRepository(env, job, "cron");
+        await settleQueueJob(env, job, result);
+      } catch (error) {
+        const retryable = Boolean(error.retryable);
+        await settleQueueJob(env, job, {
+          status: "error",
+          retryable,
+          retryAfterSeconds: Number(error.retryAfterSeconds) || 0,
+          message: "队列任务异常：" + (error.message || "未知错误"),
+        });
+        console.error("自动同步队列任务异常", {
+          repository: job.full_name,
+          attempt: job.attempts,
+          message: error.message || "未知错误",
+        });
+      }
+    }
+
+  } finally {
+    await releaseQueueProcessorLock(env, processorLockToken);
+  }
+}
 async function processScheduledTasks(controller, env) {
   const scheduledTime = Number(controller && controller.scheduledTime) || Date.now();
   const scheduleDate = beijingDateKey(new Date(scheduledTime));
