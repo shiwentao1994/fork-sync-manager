@@ -37,7 +37,7 @@
           <p>使用管理员密码进入控制台。GitHub Fine-grained PAT 只保存在 Cloudflare Worker 加密变量中，网页不会读取或保存令牌。</p>
           <form id="login-form" class="login-form">
             <label class="field-label" for="admin-password">管理员密码</label>
-            <input id="admin-password" name="password" type="password" class="text-input" autocomplete="current-password" minlength="20" required placeholder="输入部署时设置的管理员密码（建议 20 位以上）">
+            <input id="admin-password" name="password" type="password" class="text-input" autocomplete="current-password" minlength="10" required placeholder="输入部署时设置的管理员密码（至少 10 位）">
             <button class="button button-primary button-large" type="submit">登录管理面板</button>
           </form>
           <div class="login-footnote"><span class="dot-green"></span> GitHub 访问使用 Fine-grained PAT，权限仅限你选择的仓库</div>
