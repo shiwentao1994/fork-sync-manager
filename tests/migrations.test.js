@@ -21,6 +21,7 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
     "login_attempts",
     "login_attempt_locks",
     "scheduler_locks",
+    "scheduler_state",
     "sync_queue",
   ]) {
     assert.ok(tables.includes(table), "缺少数据表 " + table);
@@ -38,6 +39,11 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
   }
   assert.ok(!trackedColumns.includes("interval_minutes"));
   assert.ok(!trackedColumns.includes("next_check_at"));
+
+  const schedulerStateColumns = db.prepare("PRAGMA table_info(scheduler_state)").all().map((row) => row.name);
+  for (const column of ["state_key", "state_value", "updated_at"]) {
+    assert.ok(schedulerStateColumns.includes(column), "scheduler_state 缺少字段 " + column);
+  }
 
   const schedulerLockColumns = db.prepare("PRAGMA table_info(scheduler_locks)").all().map((row) => row.name);
   for (const column of ["lock_name", "locked_until", "lock_token", "updated_at"]) {
