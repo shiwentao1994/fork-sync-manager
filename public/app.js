@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { user: null, installation: null, repositories: [], forks: [], notification: null, busy: false };
+const state = { user: null, repositories: [], forks: [], notification: null, busy: false };
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -17,7 +17,7 @@ async function api(path, options = {}) {
     ...options,
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `请求失败（HTTP ${response.status}）`);
+  if (!response.ok) throw new Error(data.error || "请求失败（HTTP " + response.status + "）");
   return data;
 }
 
@@ -32,22 +32,9 @@ function showToast(message) {
 function showNoticeFromUrl() {
   const params = new URLSearchParams(location.search);
   const notice = $("#notice");
-  const authMessages = {
-    missing_oauth_parameters: "GitHub 未返回完整的登录参数，请重新登录。",
-    oauth_state_cookie_mismatch: "登录校验未通过，请确认浏览器允许 Cookie 后重新登录。",
-    invalid_or_expired_state: "登录状态已过期或无效，请重新登录。",
-    missing_installation_id: "未收到 GitHub 应用安装编号，请重新安装。",
-    installation_account_mismatch: "安装的 GitHub 账号与当前登录账号不一致，请检查安装账号。",
-  };
-  if (params.has("installed")) {
-    notice.textContent = "GitHub 应用已关联成功。现在可以选择要管理的分叉仓库。";
+  if (params.has("login_error")) {
+    notice.textContent = "登录失败：" + params.get("login_error");
     notice.hidden = false;
-  } else if (params.has("auth_error")) {
-    const reason = params.get("auth_error");
-    notice.textContent = `授权提示：${authMessages[reason] || reason}`;
-    notice.hidden = false;
-  }
-  if (params.has("installed") || params.has("auth_error")) {
     history.replaceState({}, "", "/");
   }
 }
@@ -83,8 +70,7 @@ function repoStatus(repo) {
 }
 
 function renderStats() {
-  const total = state.repositories.length;
-  $("#stat-total").textContent = total;
+  $("#stat-total").textContent = state.repositories.length;
   $("#stat-enabled").textContent = state.repositories.filter((repo) => Number(repo.auto_sync) === 1).length;
   $("#stat-conflicts").textContent = state.repositories.filter((repo) => repo.last_status === "conflict").length;
   $("#stat-errors").textContent = state.repositories.filter((repo) => repo.last_status === "error").length;
@@ -99,28 +85,18 @@ function renderRepositories() {
   container.innerHTML = state.repositories.map((repo) => {
     const [label, variant] = repoStatus(repo);
     const active = Number(repo.auto_sync) === 1;
-    return `
-      <article class="repo-row" data-repo-id="${repo.id}">
-        <div class="repo-main">
-          <a class="repo-name" href="https://github.com/${encodeURIComponent(repo.owner_login)}/${encodeURIComponent(repo.repo_name)}" target="_blank" rel="noreferrer">${escapeHtml(repo.full_name)}</a>
-          <span class="repo-upstream">上游：${escapeHtml(repo.upstream_owner)}/${escapeHtml(repo.upstream_repo)}</span>
-        </div>
-        <span class="repo-branch">⌁ ${escapeHtml(repo.branch)}</span>
-        <span class="badge ${variant}">${label}</span>
-        <div class="repo-controls">
-          <button class="switch ${active ? "on" : ""}" data-action="toggle" aria-label="${active ? "暂停" : "开启"}自动同步" aria-pressed="${active}"></button>
-          <select class="interval-select" data-action="interval" aria-label="检查间隔" ${active ? "" : "disabled"}>
-            <option value="60" ${Number(repo.interval_minutes) === 60 ? "selected" : ""}>每 1 小时检查</option>
-            <option value="360" ${Number(repo.interval_minutes) === 360 ? "selected" : ""}>每 6 小时检查</option>
-            <option value="720" ${Number(repo.interval_minutes) === 720 ? "selected" : ""}>每 12 小时检查</option>
-            <option value="1440" ${Number(repo.interval_minutes) === 1440 ? "selected" : ""}>每 24 小时检查</option>
-          </select>
-        </div>
-        <div class="repo-actions">
-          <button class="icon-button" data-action="sync">立即同步</button>
-          <button class="icon-button danger-text" data-action="delete">移除</button>
-        </div>
-      </article>`;
+    return '<article class="repo-row" data-repo-id="' + Number(repo.id) + '">' +
+      '<div class="repo-main"><a class="repo-name" href="https://github.com/' + encodeURIComponent(repo.owner_login) + '/' + encodeURIComponent(repo.repo_name) + '" target="_blank" rel="noreferrer">' + escapeHtml(repo.full_name) + '</a>' +
+      '<span class="repo-upstream">上游：' + escapeHtml(repo.upstream_owner) + '/' + escapeHtml(repo.upstream_repo) + '</span></div>' +
+      '<span class="repo-branch">⌁ ' + escapeHtml(repo.branch) + '</span>' +
+      '<span class="badge ' + variant + '">' + label + '</span>' +
+      '<div class="repo-controls"><button class="switch ' + (active ? "on" : "") + '" data-action="toggle" aria-label="' + (active ? "暂停" : "开启") + '自动同步" aria-pressed="' + active + '"></button>' +
+      '<select class="interval-select" data-action="interval" aria-label="检查间隔" ' + (active ? "" : "disabled") + '>' +
+      '<option value="60" ' + (Number(repo.interval_minutes) === 60 ? "selected" : "") + '>每 1 小时检查</option>' +
+      '<option value="360" ' + (Number(repo.interval_minutes) === 360 ? "selected" : "") + '>每 6 小时检查</option>' +
+      '<option value="720" ' + (Number(repo.interval_minutes) === 720 ? "selected" : "") + '>每 12 小时检查</option>' +
+      '<option value="1440" ' + (Number(repo.interval_minutes) === 1440 ? "selected" : "") + '>每 24 小时检查</option></select></div>' +
+      '<div class="repo-actions"><button class="icon-button" data-action="sync">立即同步</button><button class="icon-button danger-text" data-action="delete">移除</button></div></article>';
   }).join("");
 }
 
@@ -133,17 +109,11 @@ function renderLogs(logs) {
   container.innerHTML = logs.map((log) => {
     const [label, variant] = statusLabel(log.status);
     const trigger = ({ cron: "自动任务", manual: "手动执行", manual_all: "批量执行" })[log.trigger_type] || log.trigger_type;
-    const detail = log.behind_by > 0 ? `上游领先 ${log.behind_by} 个提交。` : "";
-    return `
-      <article class="log-row">
-        <span class="log-time">${escapeHtml(formatDate(log.created_at))}</span>
-        <span class="badge ${variant}">${label}</span>
-        <div>
-          <div class="log-repo">${escapeHtml(log.full_name)}</div>
-          <div class="log-message">${escapeHtml(log.message)} ${escapeHtml(detail)}</div>
-        </div>
-        <span class="log-origin">${escapeHtml(trigger)}${log.http_status ? ` · HTTP ${Number(log.http_status)}` : ""}</span>
-      </article>`;
+    const detail = log.behind_by > 0 ? "上游领先 " + log.behind_by + " 个提交。" : "";
+    return '<article class="log-row"><span class="log-time">' + escapeHtml(formatDate(log.created_at)) + '</span>' +
+      '<span class="badge ' + variant + '">' + label + '</span><div><div class="log-repo">' + escapeHtml(log.full_name) + '</div>' +
+      '<div class="log-message">' + escapeHtml(log.message) + " " + escapeHtml(detail) + '</div></div>' +
+      '<span class="log-origin">' + escapeHtml(trigger) + (log.http_status ? " · HTTP " + Number(log.http_status) : "") + '</span></article>';
   }).join("");
 }
 
@@ -153,11 +123,10 @@ async function loadNotificationStatus() {
   const badge = $("#notification-status");
   const description = $("#notification-description");
   const testButton = $("#notification-test-button");
-
   if (!status.configured) {
     badge.className = "badge warning";
     badge.textContent = "尚未配置";
-    description.textContent = "请在 Cloudflare 控制台 → Workers & Pages → 你的 Worker → Settings（设置）→ Variables and Secrets（变量和加密变量）中添加加密变量 SC3_SENDKEY。保存并部署后，再回来发送测试通知。";
+    description.textContent = "请在 Cloudflare Worker 的 Variables and Secrets 中添加加密变量 SC3_SENDKEY。保存并部署后，再回来发送测试通知。";
     testButton.disabled = true;
   } else if (!status.validFormat) {
     badge.className = "badge danger";
@@ -173,20 +142,19 @@ async function loadNotificationStatus() {
 }
 
 async function loadDashboard() {
-  const [repoData, logData] = await Promise.all([
+  const values = await Promise.all([
     api("/api/repos"),
     api("/api/logs?limit=50"),
     loadNotificationStatus(),
   ]);
-  state.repositories = repoData.repositories || [];
+  state.repositories = values[0].repositories || [];
   renderStats();
   renderRepositories();
-  renderLogs(logData.logs || []);
+  renderLogs(values[1].logs || []);
 }
 
 async function loadForkPicker() {
-  const panel = $("#picker-card");
-  panel.hidden = false;
+  $("#picker-card").hidden = false;
   $("#fork-list").innerHTML = '<div class="empty-state">正在从 GitHub 读取分叉仓库…</div>';
   $("#import-selected-button").disabled = true;
   try {
@@ -194,54 +162,48 @@ async function loadForkPicker() {
     state.forks = data.repositories || [];
     renderForkPicker();
   } catch (error) {
-    $("#fork-list").innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+    $("#fork-list").innerHTML = '<div class="empty-state">' + escapeHtml(error.message) + '</div>';
   }
 }
 
 function renderForkPicker() {
   const container = $("#fork-list");
   if (!state.forks.length) {
-    container.innerHTML = '<div class="empty-state">当前 GitHub 应用授权范围内没有可导入的分叉仓库。</div>';
+    container.innerHTML = '<div class="empty-state">当前 Fine-grained PAT 授权范围内没有可导入的分叉仓库。</div>';
     updateSelectedCount();
     return;
   }
   container.innerHTML = state.forks.map((repo) => {
     const disabled = repo.tracked || !repo.compatible;
     const subtitle = repo.compatible
-      ? `上游：${repo.upstream_full_name} · 默认分支：${repo.default_branch}`
-      : `上游：${repo.upstream_full_name} · 分支不匹配：分叉仓库 ${repo.default_branch} / 上游 ${repo.upstream_default_branch}`;
-    return `
-      <label class="fork-row ${disabled ? "disabled" : ""}">
-        <input type="checkbox" data-repo-id="${Number(repo.id)}" ${disabled ? "disabled" : ""}>
-        <span class="fork-info"><strong>${escapeHtml(repo.full_name)}</strong><small>${escapeHtml(subtitle)}</small></span>
-        ${repo.tracked ? '<span class="badge success">已添加</span>' : !repo.compatible ? '<span class="incompatible-note">暂不支持</span>' : repo.private ? '<span class="badge muted">私有仓库</span>' : ""}
-      </label>`;
+      ? "上游：" + repo.upstream_full_name + " · 默认分支：" + repo.default_branch
+      : "上游：" + repo.upstream_full_name + " · 分支不匹配：分叉仓库 " + repo.default_branch + " / 上游 " + repo.upstream_default_branch;
+    return '<label class="fork-row ' + (disabled ? "disabled" : "") + '">' +
+      '<input type="checkbox" data-repo-id="' + Number(repo.id) + '" ' + (disabled ? "disabled" : "") + '>' +
+      '<span class="fork-info"><strong>' + escapeHtml(repo.full_name) + '</strong><small>' + escapeHtml(subtitle) + '</small></span>' +
+      (repo.tracked ? '<span class="badge success">已添加</span>' : !repo.compatible ? '<span class="incompatible-note">暂不支持</span>' : repo.private ? '<span class="badge muted">私有仓库</span>' : "") +
+      '</label>';
   }).join("");
   updateSelectedCount();
 }
 
 function updateSelectedCount() {
   const selected = document.querySelectorAll('#fork-list input[type="checkbox"]:checked').length;
-  $("#selected-count").textContent = `已选择 ${selected} 个仓库`;
+  $("#selected-count").textContent = "已选择 " + selected + " 个仓库";
   $("#import-selected-button").disabled = selected === 0;
 }
 
 async function refreshAll() {
   const me = await api("/api/me");
   state.user = me.user;
-  state.installation = me.installation;
   $("#login-view").hidden = Boolean(state.user);
-  $("#install-view").hidden = !state.user || Boolean(state.installation);
-  $("#dashboard-view").hidden = !state.user || !state.installation;
+  $("#dashboard-view").hidden = !state.user;
   $("#user-area").hidden = !state.user;
-  $("#connection-status").classList.toggle("connected", Boolean(state.installation));
-  $("#connection-status").innerHTML = `<i></i>${state.installation ? "GitHub 已连接" : state.user ? "等待安装应用" : "未连接"}`;
+  $("#connection-status").classList.toggle("connected", Boolean(state.user));
+  $("#connection-status").innerHTML = '<i></i>' + (state.user ? "GitHub PAT 已连接" : "GitHub PAT 未连接");
   if (state.user) {
-    $("#user-login").textContent = `@${state.user.login}`;
+    $("#user-login").textContent = "@" + state.user.login;
     if (state.user.avatar_url) $("#user-avatar").src = state.user.avatar_url;
-  }
-  if (state.user && state.installation) {
-    $("#manage-installation-link").href = `https://github.com/settings/installations/${encodeURIComponent(state.installation.installation_id)}`;
     await loadDashboard();
   }
 }
@@ -254,21 +216,20 @@ async function handleRepoAction(event) {
   const id = Number(row.dataset.repoId);
   const repo = state.repositories.find((item) => Number(item.id) === id);
   if (!repo) return;
-
   if (button.dataset.action === "toggle") {
     const enabled = Number(repo.auto_sync) !== 1;
-    await api(`/api/repos/${id}`, { method: "PATCH", body: JSON.stringify({ auto_sync: enabled }) });
+    await api("/api/repos/" + id, { method: "PATCH", body: JSON.stringify({ auto_sync: enabled }) });
     showToast(enabled ? "已开启自动同步" : "已暂停自动同步");
     await loadDashboard();
   } else if (button.dataset.action === "interval") {
-    await api(`/api/repos/${id}`, { method: "PATCH", body: JSON.stringify({ interval_minutes: Number(button.value) }) });
-    showToast(`同步频率已设置为${intervalLabel(button.value)}`);
+    await api("/api/repos/" + id, { method: "PATCH", body: JSON.stringify({ interval_minutes: Number(button.value) }) });
+    showToast("同步频率已设置为" + intervalLabel(button.value));
     await loadDashboard();
   } else if (button.dataset.action === "sync") {
     button.disabled = true;
     button.textContent = "正在同步…";
     try {
-      const result = await api(`/api/repos/${id}/sync`, { method: "POST" });
+      const result = await api("/api/repos/" + id + "/sync", { method: "POST" });
       showToast(result.message || "同步任务已完成");
       await loadDashboard();
     } finally {
@@ -276,8 +237,8 @@ async function handleRepoAction(event) {
       button.textContent = "立即同步";
     }
   } else if (button.dataset.action === "delete") {
-    if (!confirm(`确定从管理列表移除 ${repo.full_name}？不会删除 GitHub 上的仓库。`)) return;
-    await api(`/api/repos/${id}`, { method: "DELETE" });
+    if (!confirm("确定从管理列表移除 " + repo.full_name + "？不会删除 GitHub 上的仓库。")) return;
+    await api("/api/repos/" + id, { method: "DELETE" });
     showToast("仓库已从管理列表移除");
     await loadDashboard();
   }
@@ -288,9 +249,31 @@ async function init() {
   try {
     await refreshAll();
   } catch (error) {
-    $("#notice").textContent = `加载失败：${error.message}`;
+    $("#notice").textContent = "加载失败：" + error.message;
     $("#notice").hidden = false;
   }
+
+  $("#login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.submitter || $("#login-form button[type=submit]");
+    const password = $("#admin-password").value;
+    button.disabled = true;
+    button.textContent = "正在验证…";
+    try {
+      await api("/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+      $("#admin-password").value = "";
+      $("#notice").hidden = true;
+      await refreshAll();
+      showToast("登录成功");
+    } catch (error) {
+      const notice = $("#notice");
+      notice.textContent = "登录失败：" + error.message;
+      notice.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = "登录管理面板";
+    }
+  });
 
   $("#logout-button").addEventListener("click", async () => {
     await api("/auth/logout", { method: "POST" });
@@ -315,7 +298,7 @@ async function init() {
       const result = await api("/api/notifications/test", { method: "POST" });
       showToast(result.message || "测试通知已发送");
     } catch (error) {
-      showToast(`通知测试失败：${error.message}`);
+      showToast("通知测试失败：" + error.message);
     } finally {
       button.textContent = "发送测试通知";
       button.disabled = !state.notification?.validFormat;
@@ -325,14 +308,15 @@ async function init() {
   $("#close-picker-button").addEventListener("click", () => { $("#picker-card").hidden = true; });
   $("#fork-list").addEventListener("change", updateSelectedCount);
   $("#import-selected-button").addEventListener("click", async () => {
-    const ids = [...document.querySelectorAll('#fork-list input[type="checkbox"]:checked')].map((item) => Number(item.dataset.repoId));
+    const ids = Array.from(document.querySelectorAll('#fork-list input[type="checkbox"]:checked'))
+      .map((item) => Number(item.dataset.repoId));
     if (!ids.length) return;
     const button = $("#import-selected-button");
     button.disabled = true;
     button.textContent = "正在添加…";
     try {
       const result = await api("/api/repos/import", { method: "POST", body: JSON.stringify({ repository_ids: ids }) });
-      showToast(`已添加 ${result.imported} 个仓库${result.skipped?.length ? `，跳过 ${result.skipped.length} 个` : ""}`);
+      showToast("已添加 " + result.imported + " 个仓库" + (result.skipped?.length ? "，跳过 " + result.skipped.length + " 个" : ""));
       $("#picker-card").hidden = true;
       await loadDashboard();
     } catch (error) {
@@ -361,7 +345,7 @@ async function init() {
     let errors = 0;
     try {
       while (true) {
-        button.textContent = `批量同步中… ${processed}/${state.repositories.length}`;
+        button.textContent = "批量同步中… " + processed + "/" + state.repositories.length;
         const result = await api("/api/sync-all", {
           method: "POST",
           body: JSON.stringify({ offset }),
@@ -374,18 +358,22 @@ async function init() {
         if (result.next_offset === null || result.next_offset === undefined) break;
         offset = result.next_offset;
       }
-      showToast(`执行完成：${processed} 个仓库，${success} 个同步成功，${conflicts} 个冲突，${errors} 个错误`);
+      showToast("执行完成：" + processed + " 个仓库，" + success + " 个同步成功，" + conflicts + " 个冲突，" + errors + " 个错误");
       await loadDashboard();
-    } catch (error) { showToast(`批量执行中断：${error.message}（已处理 ${processed} 个）`); await loadDashboard().catch(() => {}); }
-    finally { button.disabled = false; button.textContent = "立即同步全部"; }
+    } catch (error) {
+      showToast("批量执行中断：" + error.message + "（已处理 " + processed + " 个）");
+      await loadDashboard().catch(() => {});
+    } finally {
+      button.disabled = false;
+      button.textContent = "立即同步全部";
+    }
   });
 }
 
 document.addEventListener("DOMContentLoaded", init);
 
-// 页面保持打开时，定期刷新管理面板和执行记录。
 window.setInterval(() => {
-  if (state.user && state.installation && !state.busy && !document.hidden) {
+  if (state.user && !state.busy && !document.hidden) {
     loadDashboard().catch((error) => console.warn("后台刷新管理面板失败", error));
   }
 }, 60_000);
