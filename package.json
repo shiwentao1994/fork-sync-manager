@@ -1,9 +1,9 @@
 {
   "name": "fork-sync-manager",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
-  "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，支持 Fine-grained PAT 与 Cloudflare 一键部署。",
+  "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，支持 Fine-grained PAT、手动检查更新和多档自动检查频率。",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "npm run db:migrate:remote && wrangler deploy",

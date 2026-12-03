@@ -10,7 +10,7 @@
 
 点击按钮后，Cloudflare 会把源码复制到你自己的 GitHub 账号、自动配置 Workers Builds，并根据 Wrangler 配置创建 D1、更新资源 ID。项目的 deploy 脚本会先应用 D1 migrations，再部署 Worker。第一次部署后仍需在 Cloudflare 中设置 PAT、管理员密码等 Secret；这些值不会存入 GitHub 仓库。
 
-## v0.4.3 本次更新
+## v0.4.4 本次更新
 
 - 移除 GitHub App、OAuth 回调、App ID、私钥和安装步骤。
 - 改为 **GitHub Fine-grained Personal Access Token（细粒度个人访问令牌，Fine-grained PAT）**。
@@ -19,8 +19,11 @@
 - 新增登录失败限制：15 分钟窗口内连续输错 5 次，暂时锁定 15 分钟。
 - 保留自动同步、手动同步、同步日志、Server酱³ 成功/失败通知。
 - 新增单仓库「检查更新」按钮：只调用 GitHub Compare API，记录是否发现上游新提交，不调用 Merge Upstream、不改变自动检查计划，也不会发送推送通知。
+- 同步成功、检查失败和通知测试反馈统一使用中文，不直接显示 GitHub / Server酱³ 返回的英文消息。
+- 执行记录将操作类型映射为中文，并将 HTTP 状态码改为易懂的「成功 / 失败 / 已跳过」。
+- 自动检查间隔新增 2 小时、3 小时选项，支持 1、2、3、6、12、24 小时。
 - 修复检查间隔下拉框点击后立即关闭的问题：下拉框点击只展开原生选项，选择完成后再保存设置。
-- 保留每仓库 1、6、12、24 小时检查间隔；全局 Cron 每小时 UTC 整点运行。
+- 保留每仓库 1、2、3、6、12、24 小时检查间隔；全局 Cron 每小时 UTC 整点运行。
 - v0.3 迁移至 v0.4 时会将旧单用户安装记录和仓库关联迁移到 PAT 内部账户编号，尽量保留仓库及历史日志。
 - 修复 Fork 发现流程：列表接口未返回 `parent` 时，会自动请求仓库详情补全上游信息；仓库选择窗口会显示 PAT 可见仓库数、Fork 数、上游解析结果及失败原因。
 - 管理员密码最低长度调整为 **10 位**，后端和网页输入限制保持一致。
@@ -36,7 +39,7 @@
 3. 创建 Secret，名称必须为 `DEPLOY_REPO_TOKEN`，值为一个有权限向目标私有仓库写入内容的 Fine-grained PAT。
 4. 创建 PAT 时，Resource owner 选择目标仓库所有者；Repository access 选择 Only select repositories，并只勾选 `fork-sync-manager-deploy`；Repository permissions 设置 `Contents: Read and write`、`Metadata: Read-only`。
 5. 将 `fork-sync-manager-deploy` 设为 Private。并确认 Cloudflare 的 GitHub App / Workers Builds 集成仍获准访问这个私有仓库；否则 Cloudflare 无法读取后续提交。
-6. 回到源仓库 → Actions，启用 Actions（如 GitHub 要求），手动运行 **Sync to Cloudflare deployment repository** 工作流进行首次验证。
+6. 回到源仓库 → Actions，启用 Actions（如 GitHub 要求），手动运行 **源项目专用：同步到 Cloudflare 部署仓库** 工作流进行首次验证。该工作流仅在原仓库 `shiwentao1994/fork-sync-manager` 中执行；其他人 Fork 后即使启用 Actions，任务也会跳过。
 
 ### 后续工作方式
 
@@ -48,6 +51,7 @@
 - 不复制源仓库的 `.github/workflows/`，避免将同步工作流本身传播到部署仓库并形成循环触发。
 - 同步会删除部署仓库中已从源仓库移除的普通项目文件；但会保留 `.git/`、`.github/workflows/` 和 `wrangler.jsonc`。
 - `DEPLOY_REPO_TOKEN` 只保存在源仓库 GitHub Actions Secret 中，不会写入任一仓库文件。不要把 PAT、Cloudflare API Token 或应用 Secret 提交到仓库。
+- GitHub 会将 `.github/workflows/` 文件随 Fork 一并复制，因此无法让该工作流在 Fork 仓库的 Actions 页面彻底隐身；本项目通过仓库名称条件限制执行，其他 Fork 不会运行同步任务。GitHub 默认也不会自动运行 Fork 仓库中的工作流，除非 Fork 所有者启用 Actions。
 - 私有仓库可减少源码和配置的公开暴露，但仓库私有并不替代 Secret 管理；不要把任何认证凭据写入 `wrangler.jsonc`。
 
 ## 一、创建 GitHub Fine-grained PAT
@@ -179,7 +183,7 @@ https://你的Worker域名/api/health
 
 如果 Deploy command 已成功运行 `npm run deploy`，D1 migrations 会自动执行，无需再手工创建表。
 
-若需手动执行：Cloudflare → D1 → fork-sync-manager → Console，依次复制并执行 `migrations/0001_init.sql` 与 `migrations/0002_auth_rate_limit.sql` 的全部 SQL。
+若需手动执行：Cloudflare → D1 → fork-sync-manager → Console，依次复制并执行 `migrations/0001_init.sql`、`migrations/0002_auth_rate_limit.sql`、`migrations/0003_manual_check.sql` 与 `migrations/0004_intervals_2h_3h.sql` 的全部 SQL。
 
 ### 第 5 步：添加 Secrets
 
@@ -192,7 +196,7 @@ https://你的Worker域名/api/health
 3. Worker 会在服务器端用 `GITHUB_TOKEN` 请求 GitHub `/user` 验证令牌，页面不会接触 PAT。
 4. 点击「从 GitHub 选择仓库」。
 5. 勾选需要管理的 Fork，点击「添加所选仓库」。
-6. 对每个仓库开启自动同步，选择 1、6、12 或 24 小时。
+6. 对每个仓库开启自动同步，选择 1、2、3、6、12 或 24 小时。
 7. 需要立即更新时，点击单仓「立即同步」或「立即同步全部」。
 
 当前只显示 PAT 授权范围内、且属于本人账号的 Fork。只支持 Fork 与上游默认分支名称一致的仓库；目前同步默认分支，不提供多分支选择。
@@ -211,6 +215,7 @@ https://你的Worker域名/api/health
 - Cron 每小时 UTC 整点运行，每轮最多自动处理 10 个到期仓库；超过 10 个的会在后续调度继续处理。
 - 令牌过期或撤销后，在 GitHub 重新生成 PAT，并在 Cloudflare 更新 Secret `GITHUB_TOKEN`。
 - 登录失败限制：15 分钟窗口内连续 5 次输错，锁定 15 分钟。
+- 新增 2 小时和 3 小时检查间隔；迁移脚本会调整 D1 检查间隔约束，同时保留现有仓库配置和历史日志。
 
 ## 六、从 v0.3 升级
 

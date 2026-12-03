@@ -98,3 +98,16 @@ test("GitHub HTTP 409 会作为冲突上抛", async () => {
     await assert.rejects(() => mergeUpstream("token", repo), (error) => error.status === 409);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("GitHub API 错误反馈使用中文，不透传上游英文错误正文", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ message: "Resource not accessible by integration" }), { status: 403 });
+  try {
+    await assert.rejects(
+      () => compareForkToUpstream("token", repo),
+      (error) => error.status === 403
+        && error.message.includes("请检查 PAT 授权范围")
+        && !error.message.includes("Resource not accessible"),
+    );
+  } finally { globalThis.fetch = originalFetch; }
+});

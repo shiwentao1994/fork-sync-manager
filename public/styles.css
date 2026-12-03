@@ -100,7 +100,7 @@ main { padding: 42px 0 55px; }
 .badge.danger { color: var(--red); border-color: rgba(255, 119, 119, .22); background: rgba(255, 119, 119, .08); }
 .badge.muted { color: #9aa9bd; border-color: #31445f; background: #192a41; }
 .repo-controls { display: flex; align-items: center; gap: 7px; justify-content: end; }
-.interval-select { border: 1px solid #30435e; background: #142137; color: #cbd7e8; border-radius: 7px; padding: 6px 7px; font-size: 10px; max-width: 94px; }
+.interval-select { border: 1px solid #30435e; background: #142137; color: #cbd7e8; border-radius: 7px; padding: 6px 7px; font-size: 10px; width: 108px; max-width: 108px; }
 .switch { position: relative; width: 34px; height: 19px; border: 0; border-radius: 20px; padding: 0; background: #34445a; transition: .2s; flex: 0 0 auto; }
 .switch::after { content: ""; position: absolute; width: 13px; height: 13px; top: 3px; left: 3px; border-radius: 50%; background: #dbe3ee; transition: .2s; }
 .switch.on { background: #6d60dc; }

@@ -1,4 +1,4 @@
-name: Sync to Cloudflare deployment repository
+name: 源项目专用：同步到 Cloudflare 部署仓库
 
 on:
   push:
@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository == 'shiwentao1994/fork-sync-manager'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source repository

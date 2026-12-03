@@ -14,7 +14,7 @@ import {
   readSession,
 } from "./security.js";
 
-const ALLOWED_INTERVALS = new Set([60, 360, 720, 1440]);
+const ALLOWED_INTERVALS = new Set([60, 120, 180, 360, 720, 1440]);
 const CRON_BATCH_SIZE = 10;
 const LOCK_SECONDS = 120;
 const PAT_INSTALLATION_ID = -1;
@@ -217,7 +217,7 @@ async function insertSyncLog(env, repo, triggerType, status, message, extra = {}
 }
 
 function notificationTriggerLabel(triggerType) {
-  return ({ cron: "自动定时任务", manual: "手动同步", manual_all: "批量手动同步" })[triggerType] || triggerType;
+  return ({ cron: "自动定时任务", manual: "手动同步", manual_all: "批量手动同步", manual_check: "手动检查" })[triggerType] || "其他操作";
 }
 
 async function notifySyncResult(env, repo, triggerType, status, message, details = {}) {
@@ -287,7 +287,7 @@ async function syncRepository(env, repo, triggerType, referenceTimeSeconds = now
 
     try {
       const synced = await mergeUpstream(env.GITHUB_TOKEN, repo);
-      const message = synced.data && synced.data.message || "同步成功，上游领先 " + behindBy + " 个提交。";
+      const message = "同步成功，已将上游的 " + behindBy + " 个新提交快进合并到 Fork。";
       await insertSyncLog(env, repo, triggerType, "success", message, {
         httpStatus: synced.status, aheadBy, behindBy,
       });
@@ -303,7 +303,7 @@ async function syncRepository(env, repo, triggerType, referenceTimeSeconds = now
       return { id: repo.id, status: "conflict", message, aheadBy, behindBy };
     }
   } catch (error) {
-    const message = "同步失败（" + (error.status || "网络/运行时") + "）：" + (error.message || "未知错误");
+    const message = "同步失败：" + (error.message || "GitHub 请求未能完成，请检查网络和令牌配置后重试。");
     await insertSyncLog(env, repo, triggerType, "error", message, { httpStatus: error.status || null });
     await notifySyncResult(env, repo, triggerType, "error", message);
     return { id: repo.id, status: "error", message };
@@ -337,7 +337,7 @@ async function checkRepository(env, repo) {
     });
     return { id: repo.id, status, message, aheadBy, behindBy };
   } catch (error) {
-    const message = "检查失败（" + (error.status || "网络/运行时") + "）：" + (error.message || "未知错误");
+    const message = "检查失败：" + (error.message || "GitHub 请求未能完成，请检查网络和令牌配置后重试。");
     await insertSyncLog(env, repo, "manual_check", "error", message, { httpStatus: error.status || null });
     return { id: repo.id, status: "error", message };
   } finally {
@@ -404,7 +404,10 @@ async function handleAuth(request, env) {
       });
     } catch (error) {
       console.error("GitHub PAT 验证失败", { status: error.status || null, message: error.message });
-      return json({ error: "无法验证 GITHUB_TOKEN：" + (error.message || "GitHub API 请求失败") }, error.status === 401 ? 401 : 502);
+      const detail = typeof error.message === "string" && /[\u3400-\u9fff]/.test(error.message)
+        ? error.message
+        : "请检查 PAT、数据库配置和网络连接。";
+      return json({ error: "无法验证 GITHUB_TOKEN：" + detail }, error.status === 401 ? 401 : 502);
     }
   }
 
@@ -539,7 +542,7 @@ async function handleApi(request, env, url) {
     const body = await request.json().catch(() => ({}));
     const autoSync = typeof body.auto_sync === "boolean" ? (body.auto_sync ? 1 : 0) : Number(repo.auto_sync);
     const interval = body.interval_minutes === undefined ? Number(repo.interval_minutes) : Number(body.interval_minutes);
-    if (!ALLOWED_INTERVALS.has(interval)) return json({ error: "同步间隔只支持 1、6、12 或 24 小时。" }, 400);
+    if (!ALLOWED_INTERVALS.has(interval)) return json({ error: "同步间隔只支持 1、2、3、6、12 或 24 小时。" }, 400);
     const nextCheckAt = autoSync ? nowSeconds() : null;
     await env.DB.prepare(
       "UPDATE tracked_repositories SET auto_sync = ?, interval_minutes = ?, next_check_at = ?, updated_at = ? WHERE id = ?",
@@ -624,7 +627,10 @@ export default {
       return withSecurityHeaders(await env.ASSETS.fetch(request));
     } catch (error) {
       console.error("请求处理失败", error);
-      return withSecurityHeaders(json({ error: error.message || "服务器内部错误，请稍后重试。" }, Number(error.status) || 500));
+      const message = typeof error.message === "string" && /[\u3400-\u9fff]/.test(error.message)
+        ? error.message
+        : "服务器处理请求时发生错误，请稍后重试。";
+      return withSecurityHeaders(json({ error: message }, Number(error.status) || 500));
     }
   },
 

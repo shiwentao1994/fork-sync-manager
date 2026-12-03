@@ -21,22 +21,27 @@ export async function sendServerChanNotification(env, { title, desp, tags = "分
   }
 
   const endpoint = getServerChanEndpoint(env.SC3_SENDKEY);
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json; charset=utf-8", Accept: "application/json" },
-    body: JSON.stringify({
-      title: String(title || "分叉仓库自动同步管理器").slice(0, 100),
-      desp: String(desp || "").slice(0, 8000),
-      tags: String(tags || "分叉仓库同步").slice(0, 100),
-      short: String(short || "分叉仓库自动同步管理器").slice(0, 120),
-    }),
-    signal: AbortSignal.timeout(10_000),
-  });
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8", Accept: "application/json" },
+      body: JSON.stringify({
+        title: String(title || "分叉仓库自动同步管理器").slice(0, 100),
+        desp: String(desp || "").slice(0, 8000),
+        tags: String(tags || "分叉仓库同步").slice(0, 100),
+        short: String(short || "分叉仓库自动同步管理器").slice(0, 120),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new Error("无法连接 Server酱³，请检查网络连接或稍后重试。");
+  }
 
   const text = await response.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; }
-  catch { data = { message: text.slice(0, 500) }; }
+  catch { data = {}; }
 
   const apiCode = Number(data?.code ?? data?.errno);
   const ok = response.ok && apiCode === 0;
@@ -44,6 +49,6 @@ export async function sendServerChanNotification(env, { title, desp, tags = "分
     ok,
     httpStatus: response.status,
     code: Number.isFinite(apiCode) ? apiCode : null,
-    message: String(data?.message || data?.msg || (ok ? "推送成功" : `Server酱³ 返回异常（HTTP ${response.status}）`)).slice(0, 500),
+    message: ok ? "推送成功" : "Server酱³ 返回异常，请检查 SendKey 配置或稍后重试。",
   };
 }

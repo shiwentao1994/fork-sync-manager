@@ -7,17 +7,36 @@ function escapeHtml(value) {
   })[char]);
 }
 
+function requestErrorMessage(status, serverMessage) {
+  if (typeof serverMessage === "string" && /[\u3400-\u9fff]/.test(serverMessage)) return serverMessage;
+  const messages = {
+    400: "请求参数有误，请刷新页面后重试。",
+    401: "登录状态已失效，请重新登录。",
+    403: "请求被拒绝，请检查登录状态和访问权限。",
+    404: "请求的资源不存在，请刷新页面后重试。",
+    409: "当前操作存在冲突，请稍后重试。",
+    422: "请求内容无法处理，请检查设置后重试。",
+    429: "操作过于频繁，请稍后再试。",
+  };
+  return messages[status] || "请求失败，请稍后重试（服务状态码：" + status + "）。";
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    credentials: "same-origin",
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      credentials: "same-origin",
+      headers: {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+  } catch {
+    throw new Error("网络连接失败，请检查网络后重试。");
+  }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "请求失败（HTTP " + response.status + "）");
+  if (!response.ok) throw new Error(requestErrorMessage(response.status, data.error));
   return data;
 }
 
@@ -33,7 +52,8 @@ function showNoticeFromUrl() {
   const params = new URLSearchParams(location.search);
   const notice = $("#notice");
   if (params.has("login_error")) {
-    notice.textContent = "登录失败：" + params.get("login_error");
+    const message = params.get("login_error") || "";
+    notice.textContent = "登录失败：" + (/[\u3400-\u9fff]/.test(message) ? message : "登录验证未通过，请检查管理员密码和 Worker 配置。");
     notice.hidden = false;
     history.replaceState({}, "", "/");
   }
@@ -55,11 +75,27 @@ function statusLabel(status) {
     error: ["执行失败", "danger"],
     skipped: ["已跳过", "muted"],
   };
-  return labels[status] || ["未执行", "muted"];
+  return labels[status] || ["其他状态", "muted"];
+}
+
+function localizedLogMessage(log) {
+  const message = String(log.message || "");
+  const hintIndex = message.indexOf("GitHub 提示：");
+  if (hintIndex >= 0) return message.slice(0, hintIndex).trim() + " 请检查 PAT 授权权限。";
+  if (/[\u3400-\u9fff]/.test(message)) return message;
+  const defaults = {
+    success: "同步成功。",
+    up_to_date: "上游没有新提交，当前 Fork 已是最新。",
+    update_available: "检测到上游有新提交，本次仅检查，未执行同步。",
+    conflict: "同步冲突，请检查 Fork 中的独有提交。",
+    error: "操作失败，请检查 PAT 授权、仓库配置和网络连接后重试。",
+    skipped: "仓库正在执行其他任务，本次操作已跳过。",
+  };
+  return defaults[log.status] || "操作已完成。";
 }
 
 function intervalLabel(minutes) {
-  return ({ 60: "每 1 小时检查", 360: "每 6 小时检查", 720: "每 12 小时检查", 1440: "每 24 小时检查" })[Number(minutes)] || "每 1 小时检查";
+  return ({ 60: "每 1 小时检查", 120: "每 2 小时检查", 180: "每 3 小时检查", 360: "每 6 小时检查", 720: "每 12 小时检查", 1440: "每 24 小时检查" })[Number(minutes)] || "每 1 小时检查";
 }
 
 function repoStatus(repo) {
@@ -95,6 +131,8 @@ function renderRepositories() {
       '<div class="repo-controls"><button class="switch ' + (active ? "on" : "") + '" data-action="toggle" aria-label="' + (active ? "暂停" : "开启") + '自动同步" aria-pressed="' + active + '"></button>' +
       '<select class="interval-select" data-action="interval" aria-label="检查间隔" ' + (active ? "" : "disabled") + '>' +
       '<option value="60" ' + (Number(repo.interval_minutes) === 60 ? "selected" : "") + '>每 1 小时检查</option>' +
+      '<option value="120" ' + (Number(repo.interval_minutes) === 120 ? "selected" : "") + '>每 2 小时检查</option>' +
+      '<option value="180" ' + (Number(repo.interval_minutes) === 180 ? "selected" : "") + '>每 3 小时检查</option>' +
       '<option value="360" ' + (Number(repo.interval_minutes) === 360 ? "selected" : "") + '>每 6 小时检查</option>' +
       '<option value="720" ' + (Number(repo.interval_minutes) === 720 ? "selected" : "") + '>每 12 小时检查</option>' +
       '<option value="1440" ' + (Number(repo.interval_minutes) === 1440 ? "selected" : "") + '>每 24 小时检查</option></select></div>' +
@@ -110,12 +148,12 @@ function renderLogs(logs) {
   }
   container.innerHTML = logs.map((log) => {
     const [label, variant] = statusLabel(log.status);
-    const trigger = ({ cron: "自动任务", manual: "手动同步", manual_all: "批量同步", manual_check: "手动检查" })[log.trigger_type] || log.trigger_type;
-    const detail = log.behind_by > 0 ? "上游领先 " + log.behind_by + " 个提交。" : "";
+    const trigger = ({ cron: "自动任务", manual: "手动同步", manual_all: "批量手动同步", manual_check: "手动检查" })[log.trigger_type] || "其他操作";
+    const outcome = ["error", "conflict"].includes(log.status) ? "失败" : log.status === "skipped" ? "已跳过" : "成功";
     return '<article class="log-row"><span class="log-time">' + escapeHtml(formatDate(log.created_at)) + '</span>' +
       '<span class="badge ' + variant + '">' + label + '</span><div><div class="log-repo">' + escapeHtml(log.full_name) + '</div>' +
-      '<div class="log-message">' + escapeHtml(log.message) + " " + escapeHtml(detail) + '</div></div>' +
-      '<span class="log-origin">' + escapeHtml(trigger) + (log.http_status ? " · HTTP " + Number(log.http_status) : "") + '</span></article>';
+      '<div class="log-message">' + escapeHtml(localizedLogMessage(log)) + '</div></div>' +
+      '<span class="log-origin">' + escapeHtml(trigger) + ' · ' + outcome + '</span></article>';
   }).join("");
 }
 
