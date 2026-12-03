@@ -1,6 +1,6 @@
 {
   "name": "fork-sync-manager",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，支持 Fine-grained PAT 与 Cloudflare 一键部署。",
@@ -19,7 +19,7 @@
         "description": "必填加密变量：GitHub Fine-grained PAT。仅授权要跟踪的 Fork 仓库；Repository permissions：Contents Read and write、Metadata Read-only。创建入口：https://github.com/settings/personal-access-tokens/new"
       },
       "ADMIN_PASSWORD": {
-        "description": "必填加密变量：管理面板独立密码。建议使用至少 20 位随机字符，不要使用 GitHub 登录密码。"
+        "description": "必填加密变量：管理面板独立密码。至少 10 位，建议使用随机字符，不要使用 GitHub 登录密码。"
       },
       "SESSION_SECRET": {
         "description": "必填加密变量：用于签名登录 Cookie 的随机密钥，至少 32 字符，建议 48 位以上随机值。"
