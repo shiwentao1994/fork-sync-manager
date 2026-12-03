@@ -484,6 +484,7 @@ async function processSyncQueue(env) {
   const now = nowSeconds();
   await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
   await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(now - 24 * 60 * 60).run();
+  await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(now).run();
   await env.DB.prepare(
     "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
   ).run();
