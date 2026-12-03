@@ -21,11 +21,15 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
     "login_attempts",
     "login_attempt_locks",
     "scheduler_locks",
+    "scheduler_state",
+    "github_write_throttle",
     "sync_queue",
   ]) {
     assert.ok(tables.includes(table), "缺少数据表 " + table);
   }
   assert.ok(!tables.includes("oauth_states"), "不应保留旧版 OAuth 状态表");
+  const migrationSql = readFileSync(new URL("../migrations/" + migrationFile, import.meta.url), "utf8");
+  assert.doesNotMatch(migrationSql, /PRAGMA foreign_keys/i, "D1 已默认启用外键，不应在迁移内切换该 PRAGMA");
 
   const trackedColumns = db.prepare("PRAGMA table_info(tracked_repositories)").all().map((row) => row.name);
   for (const column of [
@@ -36,6 +40,16 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
   }
   assert.ok(!trackedColumns.includes("interval_minutes"));
   assert.ok(!trackedColumns.includes("next_check_at"));
+
+  const writeThrottleColumns = db.prepare("PRAGMA table_info(github_write_throttle)").all().map((row) => row.name);
+  for (const column of ["singleton_id", "lock_until_ms", "lock_token", "updated_at"]) {
+    assert.ok(writeThrottleColumns.includes(column), "github_write_throttle 缺少字段 " + column);
+  }
+
+  const schedulerStateColumns = db.prepare("PRAGMA table_info(scheduler_state)").all().map((row) => row.name);
+  for (const column of ["state_key", "state_value", "updated_at"]) {
+    assert.ok(schedulerStateColumns.includes(column), "scheduler_state 缺少字段 " + column);
+  }
 
   const schedulerLockColumns = db.prepare("PRAGMA table_info(scheduler_locks)").all().map((row) => row.name);
   for (const column of ["lock_name", "locked_until", "lock_token", "updated_at"]) {
@@ -54,18 +68,19 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
     "SELECT name FROM sqlite_master WHERE type = 'index'",
   ).all().map((row) => row.name);
   for (const index of [
-    "idx_tracked_auto_sync",
+    "idx_tracked_installation_auto_sync",
     "idx_tracked_installation",
     "idx_logs_created",
     "idx_logs_repo_created",
-    "idx_login_attempts_locked_until",
+    "idx_login_attempts_window_started",
     "idx_login_attempt_locks_locked_until",
     "idx_sync_queue_pending",
     "idx_sync_queue_lease",
-    "idx_sync_queue_repository",
   ]) {
     assert.ok(indexNames.includes(index), "缺少索引 " + index);
   }
+
+  assert.ok(!indexNames.includes("idx_sync_queue_repository"), "不应重复创建 UNIQUE(repository_id, schedule_date) 已覆盖的索引");
 
   db.prepare(
     "INSERT INTO users (github_user_id, login) VALUES (?, ?)",

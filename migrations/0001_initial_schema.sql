@@ -1,7 +1,5 @@
 -- Fork Sync Manager 当前版本的完整 D1 初始化结构。
 -- 本文件用于全新、空的 D1 数据库；已有数据库请勿直接套用。
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE users (
   github_user_id INTEGER PRIMARY KEY,
   login TEXT NOT NULL UNIQUE,
@@ -71,6 +69,19 @@ CREATE TABLE scheduler_locks (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE scheduler_state (
+  state_key TEXT PRIMARY KEY,
+  state_value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE github_write_throttle (
+  singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+  lock_until_ms INTEGER NOT NULL DEFAULT 0,
+  lock_token TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 CREATE TABLE sync_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   repository_id INTEGER NOT NULL REFERENCES tracked_repositories(id) ON DELETE CASCADE,
@@ -89,11 +100,11 @@ CREATE TABLE sync_queue (
   UNIQUE(repository_id, schedule_date)
 );
 
-CREATE INDEX idx_tracked_auto_sync
-  ON tracked_repositories(auto_sync, locked_until);
+CREATE INDEX idx_tracked_installation_auto_sync
+  ON tracked_repositories(installation_id, auto_sync);
 
 CREATE INDEX idx_tracked_installation
-  ON tracked_repositories(installation_id, full_name);
+  ON tracked_repositories(installation_id, full_name COLLATE NOCASE);
 
 CREATE INDEX idx_logs_created
   ON sync_logs(created_at DESC);
@@ -101,8 +112,8 @@ CREATE INDEX idx_logs_created
 CREATE INDEX idx_logs_repo_created
   ON sync_logs(repository_id, created_at DESC);
 
-CREATE INDEX idx_login_attempts_locked_until
-  ON login_attempts(locked_until);
+CREATE INDEX idx_login_attempts_window_started
+  ON login_attempts(window_started_at);
 
 CREATE INDEX idx_login_attempt_locks_locked_until
   ON login_attempt_locks(locked_until);
@@ -113,5 +124,3 @@ CREATE INDEX idx_sync_queue_pending
 CREATE INDEX idx_sync_queue_lease
   ON sync_queue(status, lease_until, id);
 
-CREATE INDEX idx_sync_queue_repository
-  ON sync_queue(repository_id, schedule_date);

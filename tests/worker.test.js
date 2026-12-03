@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
+import { createSessionCookie } from "../src/security.js";
 
 const migrationFiles = ["0001_initial_schema.sql"];
 
@@ -78,12 +79,66 @@ test("Worker Cron 每轮最多顺序处理 6 个队列任务，剩余任务留�
     assert.equal(processorLock.locked_until, null);
     assert.equal(processorLock.lock_token, null);
     assert.deepEqual(DB.sqlite.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = 'daily_enqueue_date'").get().state_value,
+      "2026-12-03",
+    );
   } finally {
     globalThis.fetch = originalFetch;
     DB.sqlite.close();
   }
 });
 
+
+
+test("Worker Cron 遇到可恢复的 GitHub 5xx 时保留任务并按 1 分钟退避", async () => {
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(505, "retry-test", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "retry-test", "User", 505);
+  DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+  ).run(-1, 9501, "retry-test", "fork", "retry-test/fork", "upstream", "project", "main", "main");
+
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({ message: "temporary server error" }), { status: 503 });
+  };
+
+  try {
+    const tasks = [];
+    await worker.scheduled(
+      { scheduledTime: fixedNow },
+      { DB, GITHUB_TOKEN: "test-token" },
+      { waitUntil(promise) { tasks.push(promise); } },
+    );
+    await Promise.all(tasks);
+    const job = DB.sqlite.prepare(
+      "SELECT status, attempts, available_at, result_status FROM sync_queue",
+    ).get();
+    assert.equal(calls, 2);
+    assert.equal(job.status, "pending");
+    assert.equal(job.attempts, 1);
+    assert.equal(job.result_status, "error");
+    assert.equal(job.available_at, Math.floor(fixedNow / 1000) + 60);
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
 
 test("Worker Cron 在上一轮仍持有 D1 调度锁时不会并发处理队列", async () => {
   const DB = createD1();
@@ -128,6 +183,115 @@ test("Worker Cron 在上一轮仍持有 D1 调度锁时不会并发处理队列"
       DB.sqlite.prepare("SELECT lock_token FROM scheduler_locks WHERE lock_name = 'sync_queue'").get().lock_token,
       "another-run",
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+
+test("北京时间中午之后开启自动同步会立即加入当天队列", async () => {
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(404, "late-enable", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "late-enable", "User", 404);
+  const inserted = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+  ).run(-1, 9401, "late-enable", "fork", "late-enable/fork", "upstream", "project", "main", "main");
+  const repoId = Number(inserted.lastInsertRowid);
+
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:10:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  try {
+    const cookie = await createSessionCookie(
+      { id: 404, login: "late-enable" },
+      "s".repeat(48),
+      "https://example.workers.dev/",
+    );
+    const request = new Request("https://example.workers.dev/api/repos/" + repoId, {
+      method: "PATCH",
+      headers: {
+        Origin: "https://example.workers.dev",
+        Cookie: cookie.split(";")[0],
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ auto_sync: true }),
+    });
+    const response = await worker.fetch(request, {
+      DB,
+      GITHUB_TOKEN: "test-token",
+      SESSION_SECRET: "s".repeat(48),
+    });
+    assert.equal(response.status, 200);
+    const job = DB.sqlite.prepare(
+      "SELECT schedule_date, status FROM sync_queue WHERE repository_id = ?",
+    ).get(repoId);
+    assert.equal(job.schedule_date, "2026-12-03");
+    assert.equal(job.status, "pending");
+  } finally {
+    globalThis.Date = OriginalDate;
+    DB.sqlite.close();
+  }
+});
+
+
+test("不同仓库的并发手动同步会通过 D1 全局时隙错开 GitHub 写请求", async () => {
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(606, "write-gate", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "write-gate", "User", 606);
+  const insertRepo = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+  );
+  const repoIds = [
+    Number(insertRepo.run(-1, 9601, "write-gate", "fork-one", "write-gate/fork-one",
+      "upstream", "project-one", "main", "main").lastInsertRowid),
+    Number(insertRepo.run(-1, 9602, "write-gate", "fork-two", "write-gate/fork-two",
+      "upstream", "project-two", "main", "main").lastInsertRowid),
+  ];
+
+  const secret = "w".repeat(48);
+  const cookie = await createSessionCookie(
+    { id: 606, login: "write-gate" },
+    secret,
+    "https://example.workers.dev/",
+  );
+  const makeRequest = (id) => new Request("https://example.workers.dev/api/repos/" + id + "/sync", {
+    method: "POST",
+    headers: {
+      Origin: "https://example.workers.dev",
+      Cookie: cookie.split(";")[0],
+    },
+  });
+  const env = { DB, GITHUB_TOKEN: "test-token", SESSION_SECRET: secret };
+  const originalFetch = globalThis.fetch;
+  const writeTimes = [];
+  globalThis.fetch = async (_url, init) => {
+    if (init.method === "POST") {
+      writeTimes.push(performance.now());
+      return new Response(JSON.stringify({ message: "fast-forwarded" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ahead_by: 0, behind_by: 1 }), { status: 200 });
+  };
+
+  try {
+    const results = await Promise.all(repoIds.map((id) => worker.fetch(makeRequest(id), env)));
+    assert.deepEqual(results.map((response) => response.status), [200, 200]);
+    assert.equal(writeTimes.length, 2);
+    assert.ok(writeTimes[1] - writeTimes[0] >= 900,
+      "两个独立同步入口的 GitHub 写请求间隔应接近或超过 1 秒");
   } finally {
     globalThis.fetch = originalFetch;
     DB.sqlite.close();

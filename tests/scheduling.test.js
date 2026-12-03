@@ -5,7 +5,8 @@ import {
   beijingDateKey,
   isAfterDailyEnqueueTime,
   queueRetryDelaySeconds,
-  SYNC_MUTATION_DELAY_MS,
+  GITHUB_WRITE_INTERVAL_SECONDS,
+  GITHUB_WRITE_LOCK_LEASE_SECONDS,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
   SYNC_QUEUE_MAX_ATTEMPTS,
@@ -42,7 +43,8 @@ test("队列批次、调度锁和有限重试退避固定", () => {
   assert.equal(SYNC_QUEUE_RUN_LEASE_SECONDS, 300);
   assert.equal(SYNC_QUEUE_BUSY_RETRY_SECONDS, 60);
   assert.equal(SYNC_QUEUE_MAX_ATTEMPTS, 4);
-  assert.equal(SYNC_MUTATION_DELAY_MS, 1000);
+  assert.equal(GITHUB_WRITE_INTERVAL_SECONDS, 1);
+  assert.equal(GITHUB_WRITE_LOCK_LEASE_SECONDS, 20);
   assert.equal(queueRetryDelaySeconds(1), 60);
   assert.equal(queueRetryDelaySeconds(2), 180);
   assert.equal(queueRetryDelaySeconds(3), 600);

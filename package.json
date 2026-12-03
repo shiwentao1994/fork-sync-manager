@@ -1,9 +1,9 @@
 {
   "name": "fork-sync-manager",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "全中文界面的 GitHub Fork 自动同步管理面板，支持 Fine-grained PAT、手动检查更新和每日北京时间 12:00 自动同步。",
+  "description": "Fork Sync Manager 1.0.0：Cloudflare Workers + D1 驱动的 GitHub Fork 自动同步管理器，支持 Fine-grained PAT 和中文管理面板。",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "npm run db:migrate:remote && wrangler deploy",
@@ -30,7 +30,7 @@
     }
   },
   "devDependencies": {
-    "wrangler": "4.50.0"
+    "wrangler": "4.169.1"
   },
   "engines": {
     "node": ">=22.12.0"

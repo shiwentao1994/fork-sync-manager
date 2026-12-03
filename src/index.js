@@ -22,7 +22,8 @@ import {
   isAfterDailyEnqueueTime,
   MANUAL_SYNC_BATCH_SIZE,
   queueRetryDelaySeconds,
-  SYNC_MUTATION_DELAY_MS,
+  GITHUB_WRITE_INTERVAL_SECONDS,
+  GITHUB_WRITE_LOCK_LEASE_SECONDS,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
   SYNC_QUEUE_LEASE_SECONDS,
@@ -42,6 +43,48 @@ function nowSeconds() {
 
 function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function withGitHubWriteSlot(env, operation) {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO github_write_throttle (singleton_id, lock_until_ms) VALUES (1, 0)",
+  ).run();
+
+  const lockToken = crypto.randomUUID();
+  let acquired = false;
+  while (!acquired) {
+    const now = Date.now();
+    const lease = await env.DB.prepare(
+      "UPDATE github_write_throttle SET lock_token = ?, lock_until_ms = ?, updated_at = ? " +
+      "WHERE singleton_id = 1 AND lock_until_ms <= ? RETURNING lock_token",
+    ).bind(
+      lockToken,
+      now + GITHUB_WRITE_LOCK_LEASE_SECONDS * 1000,
+      new Date().toISOString(),
+      now,
+    ).first();
+    acquired = lease?.lock_token === lockToken;
+    if (!acquired) {
+      const current = await env.DB.prepare(
+        "SELECT lock_until_ms FROM github_write_throttle WHERE singleton_id = 1",
+      ).first();
+      const waitMs = Math.max(10, Math.min(1000, Number(current?.lock_until_ms) - Date.now()));
+      await sleep(waitMs);
+    }
+  }
+
+  try {
+    return await operation();
+  } finally {
+    await env.DB.prepare(
+      "UPDATE github_write_throttle SET lock_token = NULL, lock_until_ms = ?, updated_at = ? " +
+      "WHERE singleton_id = 1 AND lock_token = ?",
+    ).bind(
+      Date.now() + GITHUB_WRITE_INTERVAL_SECONDS * 1000,
+      new Date().toISOString(),
+      lockToken,
+    ).run();
+  }
 }
 
 export function formatBeijingTime(date = new Date()) {
@@ -95,24 +138,14 @@ async function hashClientIp(request, secret) {
 async function loginRateLimit(env, request) {
   const ipHash = await hashClientIp(request, env.SESSION_SECRET);
   const row = await env.DB.prepare(
-    "SELECT attempts, window_started_at, locked_until FROM login_attempts WHERE ip_hash = ?",
+    "SELECT locked_until FROM login_attempts WHERE ip_hash = ?",
   ).bind(ipHash).first();
   const now = nowSeconds();
-  if (row && row.locked_until && Number(row.locked_until) > now) {
+  if (Number(row?.locked_until) > now) {
     return { allowed: false, retryAfter: Number(row.locked_until) - now, ipHash };
   }
-  if (!row || now - Number(row.window_started_at) >= LOGIN_WINDOW_SECONDS) {
-    return { allowed: true, ipHash, attempts: 0, reset: true, windowStartedAt: now };
-  }
-  return {
-    allowed: true,
-    ipHash,
-    attempts: Number(row.attempts) || 0,
-    reset: false,
-    windowStartedAt: Number(row.window_started_at) || now,
-  };
+  return { allowed: true, ipHash };
 }
-
 
 
 async function clearLoginFailures(env, ipHash) {
@@ -291,7 +324,7 @@ async function claimRepositoryLock(env, repoId) {
   const lockToken = crypto.randomUUID();
   const result = await env.DB.prepare(
     "UPDATE tracked_repositories SET locked_until = ?, lock_token = ? " +
-    "WHERE id = ? AND (locked_until IS NULL OR locked_until < ?)",
+    "WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)",
   ).bind(now + LOCK_SECONDS, lockToken, repoId, now).run();
   return (result.meta && result.meta.changes || 0) > 0 ? lockToken : null;
 }
@@ -341,9 +374,11 @@ async function syncRepository(env, repo, triggerType) {
     }
 
     try {
-      // GitHub 建议写操作之间至少间隔 1 秒；队列与批量手动同步均按顺序执行。
-      await sleep(SYNC_MUTATION_DELAY_MS);
-      const synced = await mergeUpstream(env.GITHUB_TOKEN, repo);
+      // D1 互斥租约覆盖 Cron、批量手动操作和多个浏览器标签页。
+      const synced = await withGitHubWriteSlot(
+        env,
+        () => mergeUpstream(env.GITHUB_TOKEN, repo),
+      );
       const message = "同步成功，已将上游的 " + behindBy + " 个新提交快进合并到 Fork。";
       await insertSyncLog(env, repo, triggerType, "success", message, {
         httpStatus: synced.status, aheadBy, behindBy,
@@ -422,6 +457,29 @@ async function enqueueDailySyncJobs(env, scheduleDate) {
   return Number(result.meta && result.meta.changes) || 0;
 }
 
+async function ensureDailySchedule(env, scheduleDate) {
+  if (!scheduleDate) return 0;
+  const state = await env.DB.prepare(
+    "SELECT state_value FROM scheduler_state WHERE state_key = 'daily_enqueue_date'",
+  ).first();
+  if (state?.state_value === scheduleDate) return 0;
+
+  // Mark the day only after enqueue and maintenance succeed. If a run is interrupted,
+  // the next minute safely retries; the queue's UNIQUE key makes enqueue idempotent.
+  const queued = await enqueueDailySyncJobs(env, scheduleDate);
+  await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
+  await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(nowSeconds() - 24 * 60 * 60).run();
+  await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(nowSeconds()).run();
+  await env.DB.prepare(
+    "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value, updated_at) VALUES ('daily_enqueue_date', ?, ?) " +
+    "ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = excluded.updated_at",
+  ).bind(scheduleDate, new Date().toISOString()).run();
+  return queued;
+}
+
 async function claimQueueJob(env, queueId) {
   const now = nowSeconds();
   const leaseToken = crypto.randomUUID();
@@ -465,7 +523,10 @@ async function settleQueueJob(env, job, result) {
   } else if (result.status === "error" && result.retryable && attempts < SYNC_QUEUE_MAX_ATTEMPTS) {
     status = "pending";
     const backoff = queueRetryDelaySeconds(attempts);
-    availableAt = now + Math.max(backoff, Math.min(6 * 60 * 60, Number(result.retryAfterSeconds) || 0));
+    const serverDelay = Number.isFinite(Number(result.retryAfterSeconds))
+      ? Math.max(0, Math.ceil(Number(result.retryAfterSeconds)))
+      : 0;
+    availableAt = now + Math.max(backoff, serverDelay);
     lastError = result.message || "临时错误，等待重试。";
   } else if (result.status === "error") {
     status = "failed";
@@ -513,19 +574,15 @@ async function releaseQueueProcessorLock(env, lockToken) {
   ).bind(new Date().toISOString(), lockToken).run();
 }
 
-async function processSyncQueue(env) {
+async function processSyncQueue(env, scheduleDate = null) {
   const processorLockToken = await acquireQueueProcessorLock(env);
   if (!processorLockToken) return;
   try {
-    const now = nowSeconds();
-    await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
-    await env.DB.prepare("DELETE FROM login_attempts WHERE window_started_at < ?").bind(now - 24 * 60 * 60).run();
-    await env.DB.prepare("DELETE FROM login_attempt_locks WHERE locked_until <= ?").bind(now).run();
-    await env.DB.prepare(
-      "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
-    ).run();
+    const queued = await ensureDailySchedule(env, scheduleDate);
+    if (queued > 0) console.info("已创建每日自动同步队列", { scheduleDate, queued });
 
-    // 最后一次尝试期间 Worker 若意外中断，到期后直接标记失败，不再超出最大尝试次数。
+    const now = nowSeconds();
+    // 此状态需要每分钟检查：最后一次尝试期间 Worker 若中断，到期后标记失败。
     await env.DB.prepare(
       "UPDATE sync_queue SET status = 'failed', result_status = 'error', lease_until = NULL, " +
       "lease_token = NULL, last_error = COALESCE(last_error, '任务执行超时且已达到最大尝试次数。'), updated_at = ? " +
@@ -577,14 +634,12 @@ async function processSyncQueue(env) {
 }
 async function processScheduledTasks(controller, env) {
   const scheduledTime = Number(controller && controller.scheduledTime) || Date.now();
-  const scheduleDate = beijingDateKey(new Date(scheduledTime));
-  // 每个 5 分钟调度在北京时间中午及之后都尝试入队；唯一约束负责去重，
-  // Worker 若恰好在 12:00 不可用，也会在恢复后的下一轮调度补建当天任务。
-  if (isAfterDailyEnqueueTime(scheduledTime)) {
-    const count = await enqueueDailySyncJobs(env, scheduleDate);
-    if (count > 0) console.info("已创建每日自动同步队列", { scheduleDate, queued: count });
-  }
-  await processSyncQueue(env);
+  const scheduleDate = isAfterDailyEnqueueTime(scheduledTime)
+    ? beijingDateKey(new Date(scheduledTime))
+    : null;
+  // 中午之后每分钟检查当天是否已完成入队。D1 状态表保证当天只扫描一次；
+  // 若 12:00 的 Cron 未运行成功，后续分钟会补建任务。
+  await processSyncQueue(env, scheduleDate);
 }
 
 async function handleAuth(request, env) {
@@ -797,6 +852,13 @@ async function handleApi(request, env, url) {
     await env.DB.prepare(
       "UPDATE tracked_repositories SET auto_sync = ?, updated_at = ? WHERE id = ?",
     ).bind(autoSync, new Date().toISOString(), repo.id).run();
+    if (autoSync === 1 && Number(repo.auto_sync) !== 1 && isAfterDailyEnqueueTime(Date.now())) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO sync_queue (repository_id, schedule_date, status, attempts, available_at) " +
+        "SELECT id, ?, 'pending', 0, ? FROM tracked_repositories " +
+        "WHERE id = ? AND installation_id = ? AND auto_sync = 1",
+      ).bind(beijingDateKey(), nowSeconds(), repo.id, PAT_INSTALLATION_ID).run();
+    }
     return json({ ok: true });
   }
 
@@ -835,18 +897,6 @@ async function handleApi(request, env, url) {
       "WHERE r.installation_id = ? ORDER BY l.id DESC LIMIT ?",
     ).bind(installation.installation_id, limit).all();
     return json({ logs: result.results || [] });
-  }
-
-  if (pathname === "/api/dashboard" && method === "GET") {
-    const repositories = await getTrackedRepositories(env, session);
-    const installation = await installationForUser(env, session);
-    const stats = {
-      total: repositories.length,
-      enabled: repositories.filter((repo) => Number(repo.auto_sync) === 1).length,
-      conflicts: repositories.filter((repo) => repo.last_status === "conflict").length,
-      errors: repositories.filter((repo) => repo.last_status === "error").length,
-    };
-    return json({ stats, account: installation && installation.account_login || null });
   }
 
   return json({ error: "API 路由不存在。" }, 404);

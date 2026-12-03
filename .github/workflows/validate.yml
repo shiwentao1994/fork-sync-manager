@@ -31,5 +31,8 @@ jobs:
       - name: Check JavaScript syntax
         run: npm run typecheck
 
+      - name: Validate Wrangler configuration and build
+        run: npx wrangler deploy --dry-run
+
       - name: Run automated tests and SQLite migration checks
         run: npm test
