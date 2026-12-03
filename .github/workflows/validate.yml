@@ -13,8 +13,9 @@ permissions:
 
 jobs:
   validate:
-    name: 语法检查与自动化测试
+    name: 语法检查、迁移验证与自动化测试
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,8 +25,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install pinned project dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
       - name: Check JavaScript syntax
         run: npm run typecheck
 
-      - name: Run automated tests
+      - name: Run automated tests and SQLite migration checks
         run: npm test
