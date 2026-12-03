@@ -48,22 +48,17 @@ async function waitForGitHubWriteSlot(env) {
   const now = Date.now();
   const intervalMs = GITHUB_WRITE_INTERVAL_SECONDS * 1000;
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO scheduler_locks (lock_name) VALUES ('github_write')",
+    "INSERT OR IGNORE INTO github_write_throttle (singleton_id, next_allowed_at_ms) VALUES (1, 0)",
   ).run();
   const slot = await env.DB.prepare(
-    "UPDATE scheduler_locks SET locked_until = CASE " +
-    "WHEN locked_until IS NULL OR locked_until < ? THEN ? ELSE locked_until + ? END, " +
-    "updated_at = ? WHERE lock_name = 'github_write' RETURNING locked_until",
-  ).bind(
-    now - intervalMs,
-    now,
-    intervalMs,
-    new Date().toISOString(),
-  ).first();
-  if (!slot || !Number.isFinite(Number(slot.locked_until))) {
+    "UPDATE github_write_throttle SET next_allowed_at_ms = " +
+    "CASE WHEN next_allowed_at_ms <= ? THEN ? ELSE next_allowed_at_ms END + ?, " +
+    "updated_at = ? WHERE singleton_id = 1 RETURNING next_allowed_at_ms",
+  ).bind(now, now, intervalMs, new Date().toISOString()).first();
+  if (!slot || !Number.isFinite(Number(slot.next_allowed_at_ms))) {
     throw new Error("无法预留 GitHub 写入时隙，请稍后重试。");
   }
-  const waitMs = Math.max(0, Number(slot.locked_until) - Date.now());
+  const waitMs = Math.max(0, Number(slot.next_allowed_at_ms) - intervalMs - Date.now());
   if (waitMs > 0) await sleep(waitMs);
 }
 
