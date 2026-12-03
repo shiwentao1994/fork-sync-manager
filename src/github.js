@@ -1,8 +1,8 @@
 const API = "https://api.github.com";
 const API_VERSION = "2026-03-10";
-const USER_AGENT = "Fork-Sync-Manager/0.5.0";
+const USER_AGENT = "Fork-Sync-Manager/1.0.0";
 const REQUEST_TIMEOUT_MS = 12_000;
-const RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
+const RETRYABLE_STATUSES = new Set([408, 425, 500, 502, 503, 504]);
 
 export async function githubRequest(path, token, options = {}) {
   if (!token) throw new Error("尚未配置 GitHub Fine-grained PAT（GITHUB_TOKEN）。");
