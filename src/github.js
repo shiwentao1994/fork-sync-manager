@@ -63,16 +63,27 @@ export async function githubRequest(path, token, options = {}) {
     error.status = response.status;
     error.data = data;
     error.headers = response.headers;
+    const retryAfterHeader = response.headers.get("retry-after");
+    const retryAfter = Number(retryAfterHeader);
+    const retryAfterDate = retryAfterHeader && !Number.isFinite(retryAfter)
+      ? Date.parse(retryAfterHeader)
+      : Number.NaN;
+    const retryAfterDateSeconds = Number.isFinite(retryAfterDate)
+      ? Math.max(0, Math.ceil((retryAfterDate - Date.now()) / 1000))
+      : 0;
     const rateLimited = response.status === 429
-      || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
+      || (response.status === 403 && (
+        response.headers.get("x-ratelimit-remaining") === "0" || Boolean(retryAfterHeader)
+      ));
     error.retryable = rateLimited || RETRYABLE_STATUSES.has(response.status);
-    const retryAfter = Number(response.headers.get("retry-after"));
     const resetAt = Number(response.headers.get("x-ratelimit-reset"));
     const resetDelay = Number.isFinite(resetAt) && resetAt > 0
       ? Math.max(0, resetAt - Math.floor(Date.now() / 1000))
       : 0;
-    error.retryAfterSeconds = Math.min(6 * 60 * 60,
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : resetDelay);
+    const retryDelay = Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : retryAfterDateSeconds || resetDelay;
+    error.retryAfterSeconds = Math.min(6 * 60 * 60, retryDelay);
     throw error;
   }
   return { status: response.status, data, headers: response.headers };
