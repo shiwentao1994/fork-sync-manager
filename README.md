@@ -10,7 +10,7 @@
 
 点击按钮后，Cloudflare 会把源码复制到你自己的 GitHub 账号、自动配置 Workers Builds，并根据 Wrangler 配置创建 D1、更新资源 ID。项目的 deploy 脚本会先应用 D1 migrations，再部署 Worker。第一次部署后仍需在 Cloudflare 中设置 PAT、管理员密码等 Secret；这些值不会存入 GitHub 仓库。
 
-## v0.4.2 本次更新
+## v0.4.3 本次更新
 
 - 移除 GitHub App、OAuth 回调、App ID、私钥和安装步骤。
 - 改为 **GitHub Fine-grained Personal Access Token（细粒度个人访问令牌，Fine-grained PAT）**。
@@ -18,6 +18,8 @@
 - 用独立的 `ADMIN_PASSWORD` 登录面板；Worker 验证 PAT 并创建安全会话。
 - 新增登录失败限制：15 分钟窗口内连续输错 5 次，暂时锁定 15 分钟。
 - 保留自动同步、手动同步、同步日志、Server酱³ 成功/失败通知。
+- 新增单仓库「检查更新」按钮：只调用 GitHub Compare API，记录是否发现上游新提交，不调用 Merge Upstream、不改变自动检查计划，也不会发送推送通知。
+- 修复检查间隔下拉框点击后立即关闭的问题：下拉框点击只展开原生选项，选择完成后再保存设置。
 - 保留每仓库 1、6、12、24 小时检查间隔；全局 Cron 每小时 UTC 整点运行。
 - v0.3 迁移至 v0.4 时会将旧单用户安装记录和仓库关联迁移到 PAT 内部账户编号，尽量保留仓库及历史日志。
 - 修复 Fork 发现流程：列表接口未返回 `parent` 时，会自动请求仓库详情补全上游信息；仓库选择窗口会显示 PAT 可见仓库数、Fork 数、上游解析结果及失败原因。
@@ -196,6 +198,9 @@ https://你的Worker域名/api/health
 当前只显示 PAT 授权范围内、且属于本人账号的 Fork。只支持 Fork 与上游默认分支名称一致的仓库；目前同步默认分支，不提供多分支选择。
 
 ## 五、同步方式与边界
+
+- 「检查更新」只读取上游与 Fork 的提交差异；发现更新时显示「发现更新」并写入执行记录，不会自动拉取或合并上游提交。需要更新时，再点击「立即同步」。
+- 手动检查不会重置下一次自动检查时间；即使暂停自动同步，也可以手动检查。
 
 - 使用 GitHub Compare API 比较上游和 Fork 的默认分支。
 - 只有上游确实领先时，才调用 `POST /repos/{owner}/{repo}/merge-upstream`。

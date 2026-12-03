@@ -50,6 +50,7 @@ function statusLabel(status) {
   const labels = {
     success: ["同步成功", "success"],
     up_to_date: ["已是最新", "muted"],
+    update_available: ["发现更新", "warning"],
     conflict: ["同步冲突", "warning"],
     error: ["执行失败", "danger"],
     skipped: ["已跳过", "muted"],
@@ -64,6 +65,7 @@ function intervalLabel(minutes) {
 function repoStatus(repo) {
   if (repo.last_status === "conflict") return ["同步冲突", "warning"];
   if (repo.last_status === "error") return ["最近失败", "danger"];
+  if (repo.last_status === "update_available") return ["发现更新", "warning"];
   if (repo.last_status === "success") return ["已同步", "success"];
   if (repo.last_status === "up_to_date") return ["已是最新", "muted"];
   return ["等待首次检查", "muted"];
@@ -96,7 +98,7 @@ function renderRepositories() {
       '<option value="360" ' + (Number(repo.interval_minutes) === 360 ? "selected" : "") + '>每 6 小时检查</option>' +
       '<option value="720" ' + (Number(repo.interval_minutes) === 720 ? "selected" : "") + '>每 12 小时检查</option>' +
       '<option value="1440" ' + (Number(repo.interval_minutes) === 1440 ? "selected" : "") + '>每 24 小时检查</option></select></div>' +
-      '<div class="repo-actions"><button class="icon-button" data-action="sync">立即同步</button><button class="icon-button danger-text" data-action="delete">移除</button></div></article>';
+      '<div class="repo-actions"><button class="icon-button" data-action="check">检查更新</button><button class="icon-button" data-action="sync">立即同步</button><button class="icon-button danger-text" data-action="delete">移除</button></div></article>';
   }).join("");
 }
 
@@ -108,7 +110,7 @@ function renderLogs(logs) {
   }
   container.innerHTML = logs.map((log) => {
     const [label, variant] = statusLabel(log.status);
-    const trigger = ({ cron: "自动任务", manual: "手动执行", manual_all: "批量执行" })[log.trigger_type] || log.trigger_type;
+    const trigger = ({ cron: "自动任务", manual: "手动同步", manual_all: "批量同步", manual_check: "手动检查" })[log.trigger_type] || log.trigger_type;
     const detail = log.behind_by > 0 ? "上游领先 " + log.behind_by + " 个提交。" : "";
     return '<article class="log-row"><span class="log-time">' + escapeHtml(formatDate(log.created_at)) + '</span>' +
       '<span class="badge ' + variant + '">' + label + '</span><div><div class="log-repo">' + escapeHtml(log.full_name) + '</div>' +
@@ -235,6 +237,8 @@ async function refreshAll() {
 async function handleRepoAction(event) {
   const button = event.target.closest("[data-action]");
   if (!button) return;
+  // select 的点击事件仅用于展开原生选项；真正保存值由 change 事件处理。
+  if (event.type === "click" && button.matches("select")) return;
   const row = button.closest("[data-repo-id]");
   if (!row) return;
   const id = Number(row.dataset.repoId);
@@ -249,6 +253,17 @@ async function handleRepoAction(event) {
     await api("/api/repos/" + id, { method: "PATCH", body: JSON.stringify({ interval_minutes: Number(button.value) }) });
     showToast("同步频率已设置为" + intervalLabel(button.value));
     await loadDashboard();
+  } else if (button.dataset.action === "check") {
+    button.disabled = true;
+    button.textContent = "检查中…";
+    try {
+      const result = await api("/api/repos/" + id + "/check", { method: "POST" });
+      showToast(result.message || "检查完成");
+      await loadDashboard();
+    } finally {
+      button.disabled = false;
+      button.textContent = "检查更新";
+    }
   } else if (button.dataset.action === "sync") {
     button.disabled = true;
     button.textContent = "正在同步…";

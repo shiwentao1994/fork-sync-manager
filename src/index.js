@@ -112,7 +112,7 @@ function routeId(pathname, prefix) {
   if (!pathname.startsWith(prefix + "/")) return null;
   const parts = pathname.slice(prefix.length + 1).split("/");
   if (!/^\d+$/.test(parts[0]) || parts.length > 2) return null;
-  if (parts.length === 2 && parts[1] !== "sync") return null;
+  if (parts.length === 2 && !["sync", "check"].includes(parts[1])) return null;
   return { id: Number(parts[0]), action: parts[1] || null };
 }
 
@@ -317,6 +317,37 @@ async function syncRepository(env, repo, triggerType, referenceTimeSeconds = now
   }
 }
 
+async function checkRepository(env, repo) {
+  const claimed = await claimRepositoryLock(env, repo.id);
+  if (!claimed) return { id: repo.id, status: "skipped", message: "仓库正在执行其他任务，跳过本次检查。" };
+
+  try {
+    const comparison = await compareForkToUpstream(env.GITHUB_TOKEN, repo);
+    const aheadBy = Number(comparison.data && comparison.data.ahead_by || 0);
+    const behindBy = Number(comparison.data && comparison.data.behind_by || 0);
+    const status = behindBy > 0 ? "update_available" : "up_to_date";
+    const message = behindBy > 0
+      ? "检测到上游有 " + behindBy + " 个新提交。本次仅检查，未执行同步。"
+      : aheadBy > 0
+        ? "上游没有新提交；Fork 领先上游 " + aheadBy + " 个提交。本次仅完成检查。"
+        : "上游没有新提交，当前 Fork 已是最新。本次仅完成检查。";
+
+    await insertSyncLog(env, repo, "manual_check", status, message, {
+      httpStatus: comparison.status, aheadBy, behindBy,
+    });
+    return { id: repo.id, status, message, aheadBy, behindBy };
+  } catch (error) {
+    const message = "检查失败（" + (error.status || "网络/运行时") + "）：" + (error.message || "未知错误");
+    await insertSyncLog(env, repo, "manual_check", "error", message, { httpStatus: error.status || null });
+    return { id: repo.id, status: "error", message };
+  } finally {
+    // 手动检查不会改变自动检查计划时间，也不会触发同步。
+    await env.DB.prepare(
+      "UPDATE tracked_repositories SET locked_until = NULL, updated_at = ? WHERE id = ?",
+    ).bind(new Date().toISOString(), repo.id).run();
+  }
+}
+
 async function processCron(env, scheduledTimeSeconds = nowSeconds()) {
   const now = nowSeconds();
   await env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now).run().catch(() => {});
@@ -493,6 +524,11 @@ async function handleApi(request, env, url) {
   }
 
   const repoRoute = routeId(pathname, "/api/repos");
+  if (repoRoute && repoRoute.action === "check" && method === "POST") {
+    const repo = await getTrackedRepositoryForUser(env, session, repoRoute.id);
+    return json(await checkRepository(env, repo));
+  }
+
   if (repoRoute && repoRoute.action === "sync" && method === "POST") {
     const repo = await getTrackedRepositoryForUser(env, session, repoRoute.id);
     return json(await syncRepository(env, repo, "manual"));
