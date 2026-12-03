@@ -26,6 +26,8 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
     assert.ok(tables.includes(table), "缺少数据表 " + table);
   }
   assert.ok(!tables.includes("oauth_states"), "不应保留旧版 OAuth 状态表");
+  const migrationSql = readFileSync(new URL("../migrations/" + migrationFile, import.meta.url), "utf8");
+  assert.doesNotMatch(migrationSql, /PRAGMA foreign_keys/i, "D1 已默认启用外键，不应在迁移内切换该 PRAGMA");
 
   const trackedColumns = db.prepare("PRAGMA table_info(tracked_repositories)").all().map((row) => row.name);
   for (const column of [
@@ -54,18 +56,19 @@ test("完整 D1 初始结构可在空数据库创建，并包含运行所需表�
     "SELECT name FROM sqlite_master WHERE type = 'index'",
   ).all().map((row) => row.name);
   for (const index of [
-    "idx_tracked_auto_sync",
+    "idx_tracked_installation_auto_sync",
     "idx_tracked_installation",
     "idx_logs_created",
     "idx_logs_repo_created",
-    "idx_login_attempts_locked_until",
+    "idx_login_attempts_window_started",
     "idx_login_attempt_locks_locked_until",
     "idx_sync_queue_pending",
     "idx_sync_queue_lease",
-    "idx_sync_queue_repository",
   ]) {
     assert.ok(indexNames.includes(index), "缺少索引 " + index);
   }
+
+  assert.ok(!indexNames.includes("idx_sync_queue_repository"), "不应重复创建 UNIQUE(repository_id, schedule_date) 已覆盖的索引");
 
   db.prepare(
     "INSERT INTO users (github_user_id, login) VALUES (?, ?)",
