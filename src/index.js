@@ -17,7 +17,7 @@ import {
 } from "./security.js";
 import {
   beijingDateKey,
-  isDailyEnqueueTime,
+  isAfterDailyEnqueueTime,
   queueRetryDelaySeconds,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
@@ -534,10 +534,12 @@ async function processSyncQueue(env) {
 
 async function processScheduledTasks(controller, env) {
   const scheduledTime = Number(controller && controller.scheduledTime) || Date.now();
-  if (isDailyEnqueueTime(scheduledTime)) {
-    const scheduleDate = beijingDateKey(new Date(scheduledTime));
+  const scheduleDate = beijingDateKey(new Date(scheduledTime));
+  // 每个 5 分钟调度在北京时间中午及之后都尝试入队；唯一约束负责去重，
+  // Worker 若恰好在 12:00 不可用，也会在恢复后的下一轮调度补建当天任务。
+  if (isAfterDailyEnqueueTime(scheduledTime)) {
     const count = await enqueueDailySyncJobs(env, scheduleDate);
-    console.info("已创建每日自动同步队列", { scheduleDate, queued: count });
+    if (count > 0) console.info("已创建每日自动同步队列", { scheduleDate, queued: count });
   }
   await processSyncQueue(env);
 }
