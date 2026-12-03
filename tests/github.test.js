@@ -170,3 +170,19 @@ test("GitHub 写请求发生网络错误时不会在请求层盲目重放，但�
     globalThis.fetch = originalFetch;
   }
 });
+
+test("GitHub 次级限流的 Retry-After 也会触发队列退避重试", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ message: "secondary rate limit" }), {
+    status: 403,
+    headers: { "retry-after": "120" },
+  });
+  try {
+    await assert.rejects(
+      () => githubRequest("/user", "token"),
+      (error) => error.status === 403 && error.retryable === true && error.retryAfterSeconds === 120,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
