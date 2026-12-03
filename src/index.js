@@ -22,7 +22,7 @@ import {
   isAfterDailyEnqueueTime,
   MANUAL_SYNC_BATCH_SIZE,
   queueRetryDelaySeconds,
-  SYNC_MUTATION_DELAY_MS,
+  GITHUB_WRITE_INTERVAL_SECONDS,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
   SYNC_QUEUE_LEASE_SECONDS,
@@ -42,6 +42,25 @@ function nowSeconds() {
 
 function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function waitForGitHubWriteSlot(env) {
+  const now = nowSeconds();
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO scheduler_locks (lock_name) VALUES ('github_write')",
+  ).run();
+  const slot = await env.DB.prepare(
+    "UPDATE scheduler_locks SET locked_until = CASE " +
+    "WHEN locked_until IS NULL OR locked_until < ? THEN ? ELSE locked_until + ? END, " +
+    "updated_at = ? WHERE lock_name = 'github_write' RETURNING locked_until",
+  ).bind(
+    now,
+    now,
+    GITHUB_WRITE_INTERVAL_SECONDS,
+    new Date().toISOString(),
+  ).first();
+  const waitMs = Math.max(0, (Number(slot?.locked_until) - nowSeconds()) * 1000);
+  if (waitMs > 0) await sleep(waitMs);
 }
 
 export function formatBeijingTime(date = new Date()) {
@@ -103,7 +122,6 @@ async function loginRateLimit(env, request) {
   }
   return { allowed: true, ipHash };
 }
-
 
 
 async function clearLoginFailures(env, ipHash) {
@@ -282,7 +300,7 @@ async function claimRepositoryLock(env, repoId) {
   const lockToken = crypto.randomUUID();
   const result = await env.DB.prepare(
     "UPDATE tracked_repositories SET locked_until = ?, lock_token = ? " +
-    "WHERE id = ? AND (locked_until IS NULL OR locked_until < ?)",
+    "WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)",
   ).bind(now + LOCK_SECONDS, lockToken, repoId, now).run();
   return (result.meta && result.meta.changes || 0) > 0 ? lockToken : null;
 }
@@ -332,8 +350,8 @@ async function syncRepository(env, repo, triggerType) {
     }
 
     try {
-      // GitHub 建议写操作之间至少间隔 1 秒；队列与批量手动同步均按顺序执行。
-      await sleep(SYNC_MUTATION_DELAY_MS);
+      // D1 原子预留全局写入时隙，覆盖 Cron、批量手动操作和多个浏览器标签页。
+      await waitForGitHubWriteSlot(env);
       const synced = await mergeUpstream(env.GITHUB_TOKEN, repo);
       const message = "同步成功，已将上游的 " + behindBy + " 个新提交快进合并到 Fork。";
       await insertSyncLog(env, repo, triggerType, "success", message, {
