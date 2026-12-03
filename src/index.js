@@ -95,22 +95,13 @@ async function hashClientIp(request, secret) {
 async function loginRateLimit(env, request) {
   const ipHash = await hashClientIp(request, env.SESSION_SECRET);
   const row = await env.DB.prepare(
-    "SELECT attempts, window_started_at, locked_until FROM login_attempts WHERE ip_hash = ?",
+    "SELECT locked_until FROM login_attempts WHERE ip_hash = ?",
   ).bind(ipHash).first();
   const now = nowSeconds();
-  if (row && row.locked_until && Number(row.locked_until) > now) {
+  if (Number(row?.locked_until) > now) {
     return { allowed: false, retryAfter: Number(row.locked_until) - now, ipHash };
   }
-  if (!row || now - Number(row.window_started_at) >= LOGIN_WINDOW_SECONDS) {
-    return { allowed: true, ipHash, attempts: 0, reset: true, windowStartedAt: now };
-  }
-  return {
-    allowed: true,
-    ipHash,
-    attempts: Number(row.attempts) || 0,
-    reset: false,
-    windowStartedAt: Number(row.window_started_at) || now,
-  };
+  return { allowed: true, ipHash };
 }
 
 
@@ -465,7 +456,10 @@ async function settleQueueJob(env, job, result) {
   } else if (result.status === "error" && result.retryable && attempts < SYNC_QUEUE_MAX_ATTEMPTS) {
     status = "pending";
     const backoff = queueRetryDelaySeconds(attempts);
-    availableAt = now + Math.max(backoff, Math.min(6 * 60 * 60, Number(result.retryAfterSeconds) || 0));
+    const serverDelay = Number.isFinite(Number(result.retryAfterSeconds))
+      ? Math.max(0, Math.ceil(Number(result.retryAfterSeconds)))
+      : 0;
+    availableAt = now + Math.max(backoff, serverDelay);
     lastError = result.message || "临时错误，等待重试。";
   } else if (result.status === "error") {
     status = "failed";
