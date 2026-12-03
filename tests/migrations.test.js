@@ -10,6 +10,7 @@ const migrationFiles = [
   "0004_intervals_2h_3h.sql",
   "0005_daily_noon_schedule.sql",
   "0006_persistent_sync_queue.sql",
+  "0007_login_attempt_lock.sql",
 ];
 
 test("全部 D1 migrations 可从空库执行并保留既有仓库和日志", () => {
@@ -80,6 +81,21 @@ test("全部 D1 migrations 可从空库执行并保留既有仓库和日志", ()
   assert.equal(Number(enqueueEnabled.run("2026-12-03", 1000, -1).changes), 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sync_queue").get().count, 1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+
+  const lockInsert = db.prepare(
+    "INSERT INTO login_attempt_locks (ip_hash, lock_token, locked_until) " +
+    "SELECT ?, ?, ? WHERE NOT EXISTS (" +
+    "SELECT 1 FROM login_attempts WHERE ip_hash = ? AND locked_until IS NOT NULL AND locked_until > ?) " +
+    "ON CONFLICT(ip_hash) DO UPDATE SET lock_token = excluded.lock_token, " +
+    "locked_until = excluded.locked_until WHERE login_attempt_locks.locked_until <= ? " +
+    "RETURNING lock_token",
+  );
+  assert.equal(lockInsert.get("ip-hash", "token-a", 1100, "ip-hash", 1000, 1000).lock_token, "token-a");
+  assert.equal(lockInsert.get("ip-hash", "token-b", 1100, "ip-hash", 1000, 1000), undefined);
+  db.prepare("DELETE FROM login_attempt_locks WHERE ip_hash = ? AND lock_token = ?").run("ip-hash", "token-b");
+  assert.equal(lockInsert.get("ip-hash", "token-c", 1200, "ip-hash", 1100, 1100), undefined);
+  assert.equal(lockInsert.get("ip-hash", "token-d", 1200, "ip-hash", 1101, 1101).lock_token, "token-d");
+
 
   db.close();
 });
