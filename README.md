@@ -10,7 +10,7 @@
 
 点击按钮后，Cloudflare 会把源码复制到你自己的 GitHub 账号、自动配置 Workers Builds，并根据 Wrangler 配置创建 D1、更新资源 ID。项目的 deploy 脚本会先应用 D1 migrations，再部署 Worker。第一次部署后仍需在 Cloudflare 中设置 PAT、管理员密码等 Secret；这些值不会存入 GitHub 仓库。
 
-## v0.4.0 本次更新
+## v0.4.1 本次更新
 
 - 移除 GitHub App、OAuth 回调、App ID、私钥和安装步骤。
 - 改为 **GitHub Fine-grained Personal Access Token（细粒度个人访问令牌，Fine-grained PAT）**。
@@ -20,6 +20,7 @@
 - 保留自动同步、手动同步、同步日志、Server酱³ 成功/失败通知。
 - 保留每仓库 1、6、12、24 小时检查间隔；全局 Cron 每小时 UTC 整点运行。
 - v0.3 迁移至 v0.4 时会将旧单用户安装记录和仓库关联迁移到 PAT 内部账户编号，尽量保留仓库及历史日志。
+- 修复 Fork 发现流程：列表接口未返回 `parent` 时，会自动请求仓库详情补全上游信息；仓库选择窗口会显示 PAT 可见仓库数、Fork 数、上游解析结果及失败原因。
 
 ## 一、创建 GitHub Fine-grained PAT
 
