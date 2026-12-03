@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { user: null, repositories: [], forks: [], forkDiagnostics: null, notification: null, busy: false };
+const state = { user: null, repositories: [], forks: [], forkDiagnostics: null, notification: null, busy: false, busyCount: 0 };
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -22,22 +22,35 @@ function requestErrorMessage(status, serverMessage) {
 }
 
 async function api(path, options = {}) {
-  let response;
-  try {
-    response = await fetch(path, {
-      credentials: "same-origin",
-      headers: {
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        ...(options.headers || {}),
-      },
-      ...options,
-    });
-  } catch {
-    throw new Error("网络连接失败，请检查网络后重试。");
+  const method = String(options.method || "GET").toUpperCase();
+  const mutating = ["POST", "PATCH", "PUT", "DELETE"].includes(method);
+  if (mutating) {
+    state.busyCount++;
+    state.busy = true;
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(requestErrorMessage(response.status, data.error));
-  return data;
+  try {
+    let response;
+    try {
+      response = await fetch(path, {
+        credentials: "same-origin",
+        headers: {
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...(options.headers || {}),
+        },
+        ...options,
+      });
+    } catch {
+      throw new Error("网络连接失败，请检查网络后重试。");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(requestErrorMessage(response.status, data.error));
+    return data;
+  } finally {
+    if (mutating) {
+      state.busyCount = Math.max(0, state.busyCount - 1);
+      state.busy = state.busyCount > 0;
+    }
+  }
 }
 
 function showToast(message) {
@@ -387,6 +400,7 @@ async function init() {
       showToast(error.message);
     } finally {
       button.textContent = "添加所选仓库";
+      updateSelectedCount();
     }
   });
   $("#repo-list").addEventListener("click", async (event) => {
