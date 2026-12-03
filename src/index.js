@@ -7,6 +7,7 @@ import {
 } from "./github.js";
 import { sendServerChanNotification } from "./notifications.js";
 import {
+  acquireLoginAttempt,
   clearSessionCookie,
   createSessionCookie,
   isSameOrigin,
@@ -14,6 +15,7 @@ import {
   json,
   readSession,
   recordLoginFailure as recordLoginFailureAtomic,
+  releaseLoginAttempt,
 } from "./security.js";
 import {
   beijingDateKey,
@@ -558,6 +560,19 @@ async function handleAuth(request, env) {
         "Retry-After": String(rate.retryAfter),
       });
     }
+
+    const loginLockToken = crypto.randomUUID();
+    const loginLock = await acquireLoginAttempt(env.DB, rate.ipHash, loginLockToken, nowSeconds());
+    if (!loginLock.allowed) {
+      const retryAfter = Math.max(1, Number(loginLock.retryAfter) || 1);
+      const locked = loginLock.reason === "rate_limited";
+      return json({
+        error: locked
+          ? "登录尝试次数过多，请 " + Math.ceil(retryAfter / 60) + " 分钟后再试。"
+          : "正在验证此客户端的登录请求，请稍后重试。",
+      }, locked ? 429 : 409, { "Retry-After": String(retryAfter) });
+    }
+
     const body = await request.json().catch(() => ({}));
     const password = typeof body.password === "string" ? body.password : "";
     if (!password || password.length > 512 || !safeEqual(password, env.ADMIN_PASSWORD)) {
@@ -572,10 +587,12 @@ async function handleAuth(request, env) {
       const lockedUntil = Number(failure && failure.locked_until) || 0;
       if (lockedUntil > nowSeconds()) {
         const retryAfter = lockedUntil - nowSeconds();
+        await releaseLoginAttempt(env.DB, rate.ipHash, loginLockToken);
         return json({ error: "登录尝试次数过多，请 " + Math.ceil(retryAfter / 60) + " 分钟后再试。" }, 429, {
           "Retry-After": String(retryAfter),
         });
       }
+      await releaseLoginAttempt(env.DB, rate.ipHash, loginLockToken);
       return json({ error: "管理员密码错误。连续输错 5 次后会暂时锁定登录。" }, 401);
     }
 
@@ -592,11 +609,13 @@ async function handleAuth(request, env) {
         "account_type = 'User', github_user_id = excluded.github_user_id",
       ).bind(PAT_INSTALLATION_ID, user.login, user.id).run();
       await clearLoginFailures(env, rate.ipHash);
+      await releaseLoginAttempt(env.DB, rate.ipHash, loginLockToken);
       const cookie = await createSessionCookie(user, env.SESSION_SECRET, request.url);
       return json({ ok: true, user: { id: user.id, login: user.login, avatar_url: user.avatar_url || null } }, 200, {
         "Set-Cookie": cookie,
       });
     } catch (error) {
+      await releaseLoginAttempt(env.DB, rate.ipHash, loginLockToken).catch(() => {});
       console.error("GitHub PAT 验证失败", { status: error.status || null, message: error.message });
       const detail = typeof error.message === "string" && /[\u3400-\u9fff]/.test(error.message)
         ? error.message
