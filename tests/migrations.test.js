@@ -71,12 +71,13 @@ test("全部 D1 migrations 可从空库执行并保留既有仓库和日志", ()
     assert.ok(queueColumns.includes(column), "sync_queue 缺少字段 " + column);
   }
 
-  const insertQueue = db.prepare(
+  const enqueueEnabled = db.prepare(
     "INSERT OR IGNORE INTO sync_queue (repository_id, schedule_date, status, attempts, available_at) " +
-    "VALUES (?, ?, 'pending', 0, ?)",
+    "SELECT id, ?, 'pending', 0, ? FROM tracked_repositories " +
+    "WHERE installation_id = ? AND auto_sync = 1",
   );
-  assert.equal(Number(insertQueue.run(repo.id, "2026-12-03", 1000).changes), 1);
-  assert.equal(Number(insertQueue.run(repo.id, "2026-12-03", 1000).changes), 0);
+  assert.equal(Number(enqueueEnabled.run("2026-12-03", 1000, -1).changes), 1);
+  assert.equal(Number(enqueueEnabled.run("2026-12-03", 1000, -1).changes), 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sync_queue").get().count, 1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 
