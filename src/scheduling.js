@@ -1,4 +1,4 @@
-export const SYNC_QUEUE_BATCH_SIZE = 8;
+export const SYNC_QUEUE_BATCH_SIZE = 4;
 export const MANUAL_SYNC_BATCH_SIZE = 4;
 export const SYNC_QUEUE_LEASE_SECONDS = 180;
 export const SYNC_QUEUE_BUSY_RETRY_SECONDS = 300;
