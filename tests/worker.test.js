@@ -29,7 +29,7 @@ function createD1() {
   };
 }
 
-test("Worker Cron 每轮最多处理 4 个队列任务，剩余任务留待后续调度", async () => {
+test("Worker Cron 每轮最多顺序处理 6 个队列任务，剩余任务留待后续调度", async () => {
   const DB = createD1();
   DB.sqlite.prepare(
     "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
@@ -42,7 +42,7 @@ test("Worker Cron 每轮最多处理 4 个队列任务，剩余任务留待后�
     "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
     "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 10; i++) {
     insertRepo.run(-1, 9000 + i, "queue-test", "fork-" + i, "queue-test/fork-" + i,
       "upstream", "project-" + i, "main", "main", 1);
   }
@@ -66,13 +66,68 @@ test("Worker Cron 每轮最多处理 4 个队列任务，剩余任务留待后�
     );
     await Promise.all(tasks);
 
-    assert.equal(compareCalls, 4);
-    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue").get().count, 6);
-    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'completed'").get().count, 4);
-    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'pending'").get().count, 2);
+    assert.equal(compareCalls, 6);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue").get().count, 10);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'completed'").get().count, 6);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'pending'").get().count, 4);
     assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE repository_id = (SELECT id FROM tracked_repositories WHERE repo_name = 'paused')").get().count, 0);
-    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_logs WHERE status = 'up_to_date'").get().count, 4);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_logs WHERE status = 'up_to_date'").get().count, 6);
+    const processorLock = DB.sqlite.prepare(
+      "SELECT locked_until, lock_token FROM scheduler_locks WHERE lock_name = 'sync_queue'",
+    ).get();
+    assert.equal(processorLock.locked_until, null);
+    assert.equal(processorLock.lock_token, null);
     assert.deepEqual(DB.sqlite.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+
+test("Worker Cron 在上一轮仍持有 D1 调度锁时不会并发处理队列", async () => {
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(303, "lock-test", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "lock-test", "User", 303);
+  const inserted = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(-1, 9301, "lock-test", "fork", "lock-test/fork", "upstream", "project", "main", "main", 1);
+  DB.sqlite.prepare(
+    "INSERT INTO sync_queue (repository_id, schedule_date, status, attempts, available_at) VALUES (?, ?, 'pending', 0, ?)",
+  ).run(Number(inserted.lastInsertRowid), "2026-12-03", Math.floor(Date.now() / 1000) - 1);
+  DB.sqlite.prepare(
+    "INSERT INTO scheduler_locks (lock_name, locked_until, lock_token) VALUES ('sync_queue', ?, 'another-run')",
+  ).run(Math.floor(Date.now() / 1000) + 120);
+
+  let compareCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    compareCalls++;
+    return new Response(JSON.stringify({ ahead_by: 0, behind_by: 0 }), { status: 200 });
+  };
+
+  try {
+    const tasks = [];
+    await worker.scheduled(
+      { scheduledTime: Date.parse("2026-12-03T04:05:00.000Z") },
+      { DB, GITHUB_TOKEN: "test-token" },
+      { waitUntil(promise) { tasks.push(promise); } },
+    );
+    await Promise.all(tasks);
+    assert.equal(compareCalls, 0);
+    assert.equal(
+      DB.sqlite.prepare("SELECT status FROM sync_queue").get().status,
+      "pending",
+    );
+    assert.equal(
+      DB.sqlite.prepare("SELECT lock_token FROM scheduler_locks WHERE lock_name = 'sync_queue'").get().lock_token,
+      "another-run",
+    );
   } finally {
     globalThis.fetch = originalFetch;
     DB.sqlite.close();
