@@ -24,7 +24,7 @@ function nowSeconds() {
   return Math.floor(Date.now() / 1000);
 }
 
-function formatBeijingTime(date = new Date()) {
+export function formatBeijingTime(date = new Date()) {
   const parts = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai",
     year: "numeric",
