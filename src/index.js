@@ -66,7 +66,7 @@ function requiredSecrets(env) {
 }
 
 async function currentSession(request, env) {
-  if (!env.SESSION_SECRET) return null;
+  if (!isValidSessionSecret(String(env.SESSION_SECRET || ""))) return null;
   return readSession(request, env.SESSION_SECRET);
 }
 
