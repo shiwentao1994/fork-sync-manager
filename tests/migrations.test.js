@@ -94,7 +94,16 @@ test("全部 D1 migrations 可从空库执行并保留既有仓库和日志", ()
   assert.equal(lockInsert.get("ip-hash", "token-b", 1100, "ip-hash", 1000, 1000), undefined);
   db.prepare("DELETE FROM login_attempt_locks WHERE ip_hash = ? AND lock_token = ?").run("ip-hash", "token-b");
   assert.equal(lockInsert.get("ip-hash", "token-c", 1200, "ip-hash", 1100, 1100).lock_token, "token-c");
+  assert.equal(
+    db.prepare("DELETE FROM login_attempt_locks WHERE ip_hash = ? AND lock_token = ?").run("ip-hash", "token-a").changes,
+    0,
+    "过期任务不得释放新任务持有的登录锁",
+  );
   assert.equal(lockInsert.get("ip-hash", "token-d", 1200, "ip-hash", 1100, 1100), undefined);
+  db.prepare("DELETE FROM login_attempt_locks WHERE ip_hash = ? AND lock_token = ?").run("ip-hash", "token-c");
+  db.prepare("INSERT INTO login_attempts (ip_hash, attempts, window_started_at, locked_until) VALUES (?, 5, ?, ?)")
+    .run("blocked-ip", 1000, 2000);
+  assert.equal(lockInsert.get("blocked-ip", "token-e", 1200, "blocked-ip", 1100, 1100), undefined);
 
 
   db.close();
