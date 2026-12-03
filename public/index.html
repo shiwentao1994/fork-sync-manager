@@ -63,7 +63,7 @@
           <div>
             <div class="eyebrow">GITHUB 分叉仓库自动同步</div>
             <h1>同步管理面板</h1>
-            <p>选择要跟踪的仓库。每天北京时间 12:00 统一自动检查，只有开启自动同步的仓库才会执行。</p>
+            <p>每天北京时间 12:00 创建自动同步任务，随后每 5 分钟分批处理 4 个仓库；只有开启自动同步的仓库才会执行。</p>
           </div>
           <div class="heading-actions">
             <a id="manage-installation-link" class="button button-secondary" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noreferrer">管理 GitHub Fine-grained PAT</a>
@@ -116,7 +116,7 @@
           </div>
           <div id="log-list" class="log-list"><div class="empty-state">正在加载执行记录…</div></div>
         </section>
-        <footer class="page-footer"><span>分叉仓库自动同步管理器 · Cloudflare Workers + D1</span><span>自动检查：每天北京时间 12:00；仅处理已开启自动同步的仓库</span></footer>
+        <footer class="page-footer"><span>分叉仓库自动同步管理器 · Cloudflare Workers + D1</span><span>每日 12:00 入队 · 每 5 分钟处理 4 个 · 仅处理已开启自动同步的仓库</span></footer>
       </section>
     </main>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
