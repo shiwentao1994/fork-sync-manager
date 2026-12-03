@@ -49,6 +49,10 @@ export async function listUserRepositories(token) {
   return repositories;
 }
 
+export async function getRepository(token, owner, repository) {
+  return githubRequest("/repos/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repository), token);
+}
+
 export async function compareForkToUpstream(token, repo) {
   // 在上游仓库中比较：base=上游分支，head=Fork 所属者:分支。
   // behind_by 表示 Fork 缺少的上游提交数。
