@@ -23,6 +23,7 @@ import {
   MANUAL_SYNC_BATCH_SIZE,
   queueRetryDelaySeconds,
   GITHUB_WRITE_INTERVAL_SECONDS,
+  GITHUB_WRITE_LOCK_LEASE_SECONDS,
   SYNC_QUEUE_BATCH_SIZE,
   SYNC_QUEUE_BUSY_RETRY_SECONDS,
   SYNC_QUEUE_LEASE_SECONDS,
@@ -44,22 +45,46 @@ function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function waitForGitHubWriteSlot(env) {
-  const now = Date.now();
-  const intervalMs = GITHUB_WRITE_INTERVAL_SECONDS * 1000;
+async function withGitHubWriteSlot(env, operation) {
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO github_write_throttle (singleton_id, next_allowed_at_ms) VALUES (1, 0)",
+    "INSERT OR IGNORE INTO github_write_throttle (singleton_id, lock_until_ms) VALUES (1, 0)",
   ).run();
-  const slot = await env.DB.prepare(
-    "UPDATE github_write_throttle SET next_allowed_at_ms = " +
-    "CASE WHEN next_allowed_at_ms <= ? THEN ? ELSE next_allowed_at_ms END + ?, " +
-    "updated_at = ? WHERE singleton_id = 1 RETURNING next_allowed_at_ms",
-  ).bind(now, now, intervalMs, new Date().toISOString()).first();
-  if (!slot || !Number.isFinite(Number(slot.next_allowed_at_ms))) {
-    throw new Error("无法预留 GitHub 写入时隙，请稍后重试。");
+
+  const lockToken = crypto.randomUUID();
+  let acquired = false;
+  while (!acquired) {
+    const now = Date.now();
+    const lease = await env.DB.prepare(
+      "UPDATE github_write_throttle SET lock_token = ?, lock_until_ms = ?, updated_at = ? " +
+      "WHERE singleton_id = 1 AND lock_until_ms <= ? RETURNING lock_token",
+    ).bind(
+      lockToken,
+      now + GITHUB_WRITE_LOCK_LEASE_SECONDS * 1000,
+      new Date().toISOString(),
+      now,
+    ).first();
+    acquired = lease?.lock_token === lockToken;
+    if (!acquired) {
+      const current = await env.DB.prepare(
+        "SELECT lock_until_ms FROM github_write_throttle WHERE singleton_id = 1",
+      ).first();
+      const waitMs = Math.max(10, Math.min(1000, Number(current?.lock_until_ms) - Date.now()));
+      await sleep(waitMs);
+    }
   }
-  const waitMs = Math.max(0, Number(slot.next_allowed_at_ms) - intervalMs - Date.now());
-  if (waitMs > 0) await sleep(waitMs);
+
+  try {
+    return await operation();
+  } finally {
+    await env.DB.prepare(
+      "UPDATE github_write_throttle SET lock_token = NULL, lock_until_ms = ?, updated_at = ? " +
+      "WHERE singleton_id = 1 AND lock_token = ?",
+    ).bind(
+      Date.now() + GITHUB_WRITE_INTERVAL_SECONDS * 1000,
+      new Date().toISOString(),
+      lockToken,
+    ).run();
+  }
 }
 
 export function formatBeijingTime(date = new Date()) {
@@ -349,9 +374,11 @@ async function syncRepository(env, repo, triggerType) {
     }
 
     try {
-      // D1 原子预留全局写入时隙，覆盖 Cron、批量手动操作和多个浏览器标签页。
-      await waitForGitHubWriteSlot(env);
-      const synced = await mergeUpstream(env.GITHUB_TOKEN, repo);
+      // D1 互斥租约覆盖 Cron、批量手动操作和多个浏览器标签页。
+      const synced = await withGitHubWriteSlot(
+        env,
+        () => mergeUpstream(env.GITHUB_TOKEN, repo),
+      );
       const message = "同步成功，已将上游的 " + behindBy + " 个新提交快进合并到 Fork。";
       await insertSyncLog(env, repo, triggerType, "success", message, {
         httpStatus: synced.status, aheadBy, behindBy,
