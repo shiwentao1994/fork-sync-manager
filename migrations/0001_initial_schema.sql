@@ -64,6 +64,13 @@ CREATE TABLE login_attempt_locks (
   locked_until INTEGER NOT NULL
 );
 
+CREATE TABLE scheduler_locks (
+  lock_name TEXT PRIMARY KEY,
+  locked_until INTEGER,
+  lock_token TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 CREATE TABLE sync_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   repository_id INTEGER NOT NULL REFERENCES tracked_repositories(id) ON DELETE CASCADE,
