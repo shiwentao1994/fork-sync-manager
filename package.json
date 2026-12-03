@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Workers + D1 驱动的 GitHub Fork 同步管理器，支持 Fine-grained PAT、每日自动同步和中文管理面板。",
+  "description": "Fork Sync Manager 1.0.0：Cloudflare Workers + D1 驱动的 GitHub Fork 自动同步管理器，支持 Fine-grained PAT 和中文管理面板。",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "npm run db:migrate:remote && wrangler deploy",
