@@ -186,6 +186,22 @@ test("GitHub 没有 Retry-After 标头的次级限流也会标记为可重试", 
   }
 });
 
+test("GitHub 较长的 Retry-After 等待时间不会被截短", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ message: "rate limited" }), {
+    status: 429,
+    headers: { "retry-after": "28800" },
+  });
+  try {
+    await assert.rejects(
+      () => githubRequest("/user", "token"),
+      (error) => error.status === 429 && error.retryable === true && error.retryAfterSeconds === 28800,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("GitHub 次级限流的 Retry-After 也会触发队列退避重试", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({ message: "secondary rate limit" }), {
