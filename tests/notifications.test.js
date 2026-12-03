@@ -42,7 +42,11 @@ test("notification uses the documented JSON POST payload", async () => {
 
 test("HTTP 200 with nonzero Server酱 code is treated as failure", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ code: 400, message: "invalid sendkey" }), { status: 200 });
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url: String(url), init };
+    return new Response(JSON.stringify({ code: 400, message: "invalid sendkey" }), { status: 200 });
+  };
   try {
     const result = await sendServerChanNotification({ SC3_SENDKEY: "sctp123tSomeToken" }, { title: "test", desp: "test" });
     assert.equal(result.ok, false);
