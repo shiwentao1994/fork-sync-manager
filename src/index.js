@@ -405,8 +405,16 @@ async function claimQueueJob(env, queueId) {
     "UPDATE sync_queue SET status = 'processing', attempts = attempts + 1, lease_until = ?, " +
     "lease_token = ?, updated_at = ? WHERE id = ? AND (" +
     "(status = 'pending' AND available_at <= ?) OR " +
-    "(status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ?))",
-  ).bind(now + SYNC_QUEUE_LEASE_SECONDS, leaseToken, new Date().toISOString(), queueId, now, now).run();
+    "(status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts < ?))",
+  ).bind(
+    now + SYNC_QUEUE_LEASE_SECONDS,
+    leaseToken,
+    new Date().toISOString(),
+    queueId,
+    now,
+    now,
+    SYNC_QUEUE_MAX_ATTEMPTS,
+  ).run();
 
   if (!(Number(updated.meta && updated.meta.changes) > 0)) return null;
   return env.DB.prepare(
@@ -464,12 +472,19 @@ async function processSyncQueue(env) {
     "DELETE FROM sync_queue WHERE status IN ('completed', 'failed') AND created_at < datetime('now', '-30 days')",
   ).run();
 
+  // 最后一次尝试期间 Worker 若意外中断，到期后直接标记失败，不再超出最大尝试次数。
+  await env.DB.prepare(
+    "UPDATE sync_queue SET status = 'failed', result_status = 'error', lease_until = NULL, " +
+    "lease_token = NULL, last_error = COALESCE(last_error, '任务执行超时且已达到最大尝试次数。'), updated_at = ? " +
+    "WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts >= ?",
+  ).bind(new Date().toISOString(), now, SYNC_QUEUE_MAX_ATTEMPTS).run();
+
   const candidates = await env.DB.prepare(
     "SELECT id FROM sync_queue WHERE " +
     "(status = 'pending' AND available_at <= ?) OR " +
-    "(status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ?) " +
+    "(status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ? AND attempts < ?) " +
     "ORDER BY id ASC LIMIT ?",
-  ).bind(now, now, SYNC_QUEUE_BATCH_SIZE).all();
+  ).bind(now, now, SYNC_QUEUE_MAX_ATTEMPTS, SYNC_QUEUE_BATCH_SIZE).all();
 
   for (const candidate of candidates.results || []) {
     const job = await claimQueueJob(env, candidate.id);
