@@ -266,6 +266,11 @@ async function claimRepositoryLock(env, repoId) {
   return (result.meta && result.meta.changes || 0) > 0;
 }
 
+function userFacingOperationError(error, fallback) {
+  const message = typeof error?.message === "string" ? error.message : "";
+  return /[\u3400-\u9fff]/.test(message) ? message : fallback;
+}
+
 async function syncRepository(env, repo, triggerType, referenceTimeSeconds = nowSeconds()) {
   const claimed = await claimRepositoryLock(env, repo.id);
   if (!claimed) return { id: repo.id, status: "skipped", message: "仓库正在同步，跳过本次任务。" };
@@ -303,7 +308,7 @@ async function syncRepository(env, repo, triggerType, referenceTimeSeconds = now
       return { id: repo.id, status: "conflict", message, aheadBy, behindBy };
     }
   } catch (error) {
-    const message = "同步失败：" + (error.message || "GitHub 请求未能完成，请检查网络和令牌配置后重试。");
+    const message = "同步失败：" + userFacingOperationError(error, "GitHub 或数据库操作暂时失败，请检查 Worker 配置和网络连接后重试。");
     await insertSyncLog(env, repo, triggerType, "error", message, { httpStatus: error.status || null });
     await notifySyncResult(env, repo, triggerType, "error", message);
     return { id: repo.id, status: "error", message };
@@ -337,7 +342,7 @@ async function checkRepository(env, repo) {
     });
     return { id: repo.id, status, message, aheadBy, behindBy };
   } catch (error) {
-    const message = "检查失败：" + (error.message || "GitHub 请求未能完成，请检查网络和令牌配置后重试。");
+    const message = "检查失败：" + userFacingOperationError(error, "GitHub 或数据库操作暂时失败，请检查 Worker 配置和网络连接后重试。");
     await insertSyncLog(env, repo, "manual_check", "error", message, { httpStatus: error.status || null });
     return { id: repo.id, status: "error", message };
   } finally {
