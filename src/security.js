@@ -57,6 +57,49 @@ export async function recordLoginFailure(db, ipHash, now, windowSeconds = 900, m
   ).bind(ipHash).first();
 }
 
+/**
+ * 为同一客户端 IP 串行化密码验证，避免并发请求全部通过只读限流检查。
+ * 租约在 Worker 异常退出后自动过期；令牌确保只有持有者可以释放。
+ */
+export async function acquireLoginAttempt(db, ipHash, lockToken, now, leaseSeconds = 60) {
+  const acquired = await db.prepare(
+    "INSERT INTO login_attempt_locks (ip_hash, lock_token, locked_until) " +
+    "SELECT ?, ?, ? WHERE NOT EXISTS (" +
+    "SELECT 1 FROM login_attempts WHERE ip_hash = ? AND locked_until IS NOT NULL AND locked_until > ?) " +
+    "ON CONFLICT(ip_hash) DO UPDATE SET lock_token = excluded.lock_token, " +
+    "locked_until = excluded.locked_until " +
+    "WHERE login_attempt_locks.locked_until <= ? RETURNING lock_token",
+  ).bind(ipHash, lockToken, now + leaseSeconds, ipHash, now, now).first();
+
+  if (acquired?.lock_token === lockToken) return { allowed: true };
+
+  const attempts = await db.prepare(
+    "SELECT locked_until FROM login_attempts WHERE ip_hash = ?",
+  ).bind(ipHash).first();
+  if (Number(attempts?.locked_until) > now) {
+    return {
+      allowed: false,
+      reason: "rate_limited",
+      retryAfter: Number(attempts.locked_until) - now,
+    };
+  }
+
+  const active = await db.prepare(
+    "SELECT locked_until FROM login_attempt_locks WHERE ip_hash = ?",
+  ).bind(ipHash).first();
+  return {
+    allowed: false,
+    reason: "in_progress",
+    retryAfter: Math.max(1, Number(active?.locked_until || now + 1) - now),
+  };
+}
+
+export async function releaseLoginAttempt(db, ipHash, lockToken) {
+  await db.prepare(
+    "DELETE FROM login_attempt_locks WHERE ip_hash = ? AND lock_token = ?",
+  ).bind(ipHash, lockToken).run();
+}
+
 export async function createSessionCookie(user, secret, requestUrl, maxAgeSeconds = 60 * 60 * 24 * 14) {
   const payload = base64UrlEncode(JSON.stringify({
     id: user.id,
