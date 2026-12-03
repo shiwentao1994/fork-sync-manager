@@ -17,13 +17,6 @@ export function beijingDateKey(value = new Date()) {
   return fields.year + "-" + fields.month + "-" + fields.day;
 }
 
-export function isDailyEnqueueTime(scheduledTime) {
-  const date = new Date(scheduledTime);
-  return Number.isFinite(date.getTime())
-    && date.getUTCHours() === 4
-    && date.getUTCMinutes() === 0;
-}
-
 export function queueRetryDelaySeconds(attempts) {
   const delays = [60, 180, 600];
   const index = Math.floor(Number(attempts)) - 1;
