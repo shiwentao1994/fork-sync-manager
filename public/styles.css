@@ -117,6 +117,10 @@ main { padding: 42px 0 55px; }
 .fork-info small { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
 .fork-row.disabled { opacity: .48; }
 .incompatible-note { color: var(--yellow); font-size: 10px; }
+.fork-diagnostics { margin: 0 0 14px; padding: 12px 14px; border: 1px solid rgba(229, 183, 90, .24); border-radius: 10px; background: rgba(229, 183, 90, .06); color: #c6d2e3; font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
+.fork-diagnostics a { color: #b4aaff; text-decoration: underline; }
+.diagnostic-help { margin-top: 7px; color: #8698b0; font-size: 10px; }
+
 .picker-footer { padding-top: 16px; border-top: 1px solid rgba(142, 163, 194, .1); color: var(--muted); font-size: 11px; }
 .log-row { display: grid; grid-template-columns: 150px 95px minmax(160px, 1fr) auto; align-items: center; gap: 13px; padding: 14px 5px; border-top: 1px solid rgba(142, 163, 194, .1); }
 .log-time, .log-origin { color: #8192aa; font-size: 10px; }
