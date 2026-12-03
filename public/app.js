@@ -95,10 +95,6 @@ function localizedLogMessage(log) {
   return defaults[log.status] || "操作已完成。";
 }
 
-function intervalLabel(minutes) {
-  return ({ 60: "每 1 小时检查", 120: "每 2 小时检查", 180: "每 3 小时检查", 360: "每 6 小时检查", 720: "每 12 小时检查", 1440: "每 24 小时检查" })[Number(minutes)] || "每 1 小时检查";
-}
-
 function repoStatus(repo) {
   if (repo.last_status === "conflict") return ["同步冲突", "warning"];
   if (repo.last_status === "error") return ["最近失败", "danger"];
@@ -130,13 +126,7 @@ function renderRepositories() {
       '<span class="repo-branch">⌁ ' + escapeHtml(repo.branch) + '</span>' +
       '<span class="badge ' + variant + '">' + label + '</span>' +
       '<div class="repo-controls"><button class="switch ' + (active ? "on" : "") + '" data-action="toggle" aria-label="' + (active ? "暂停" : "开启") + '自动同步" aria-pressed="' + active + '"></button>' +
-      '<select class="interval-select" data-action="interval" aria-label="检查间隔" ' + (active ? "" : "disabled") + '>' +
-      '<option value="60" ' + (Number(repo.interval_minutes) === 60 ? "selected" : "") + '>每 1 小时检查</option>' +
-      '<option value="120" ' + (Number(repo.interval_minutes) === 120 ? "selected" : "") + '>每 2 小时检查</option>' +
-      '<option value="180" ' + (Number(repo.interval_minutes) === 180 ? "selected" : "") + '>每 3 小时检查</option>' +
-      '<option value="360" ' + (Number(repo.interval_minutes) === 360 ? "selected" : "") + '>每 6 小时检查</option>' +
-      '<option value="720" ' + (Number(repo.interval_minutes) === 720 ? "selected" : "") + '>每 12 小时检查</option>' +
-      '<option value="1440" ' + (Number(repo.interval_minutes) === 1440 ? "selected" : "") + '>每 24 小时检查</option></select></div>' +
+      '</div>' +
       '<div class="repo-actions"><button class="icon-button" data-action="check">检查更新</button><button class="icon-button" data-action="sync">立即同步</button><button class="icon-button danger-text" data-action="delete">移除</button></div></article>';
   }).join("");
 }
@@ -288,10 +278,6 @@ async function handleRepoAction(event) {
     await api("/api/repos/" + id, { method: "PATCH", body: JSON.stringify({ auto_sync: enabled }) });
     showToast(enabled ? "已开启自动同步" : "已暂停自动同步");
     await loadDashboard();
-  } else if (button.dataset.action === "interval") {
-    await api("/api/repos/" + id, { method: "PATCH", body: JSON.stringify({ interval_minutes: Number(button.value) }) });
-    showToast("同步频率已设置为" + intervalLabel(button.value));
-    await loadDashboard();
   } else if (button.dataset.action === "check") {
     button.disabled = true;
     button.textContent = "检查中…";
@@ -406,12 +392,6 @@ async function init() {
   $("#repo-list").addEventListener("click", async (event) => {
     try { await handleRepoAction(event); }
     catch (error) { showToast(error.message); await loadDashboard().catch(() => {}); }
-  });
-  $("#repo-list").addEventListener("change", async (event) => {
-    if (event.target.matches('[data-action="interval"]')) {
-      try { await handleRepoAction(event); }
-      catch (error) { showToast(error.message); }
-    }
   });
   $("#sync-all-button").addEventListener("click", async () => {
     const button = $("#sync-all-button");
