@@ -20,7 +20,7 @@ test("Compare API 对比上游分支与 Fork 分支", async () => {
   };
   try {
     const result = await compareForkToUpstream("fine-grained-token", repo);
-    assert.match(captured.url, /repos\/upstream\/project\/compare\/main\.\.\.my-user%3Amain$/);
+    assert.match(captured.url, /repos\/upstream\/project\/compare\/upstream%3Amain\.\.\.my-user%3Amain$/);
     assert.equal(captured.init.headers.Authorization, "Bearer fine-grained-token");
     assert.equal(result.data.behind_by, 3);
   } finally { globalThis.fetch = originalFetch; }
