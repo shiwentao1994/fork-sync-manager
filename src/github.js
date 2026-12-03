@@ -75,7 +75,9 @@ export async function githubRequest(path, token, options = {}) {
       || (response.status === 403 && (
         response.headers.get("x-ratelimit-remaining") === "0" || Boolean(retryAfterHeader)
       ));
-    error.retryable = rateLimited || RETRYABLE_STATUSES.has(response.status);
+    const secondaryRateLimited = response.status === 403
+      && /secondary rate limit|abuse detection/i.test(String(data && data.message || ""));
+    error.retryable = rateLimited || secondaryRateLimited || RETRYABLE_STATUSES.has(response.status);
     const resetAt = Number(response.headers.get("x-ratelimit-reset"));
     const resetDelay = Number.isFinite(resetAt) && resetAt > 0
       ? Math.max(0, resetAt - Math.floor(Date.now() / 1000))
