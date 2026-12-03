@@ -89,7 +89,7 @@ main { padding: 42px 0 55px; }
 .notification-description { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
 .notification-footnote { margin-top: 13px; color: #73849a; font-size: 10px; line-height: 1.6; }
 .repo-list, .fork-list, .log-list { display: flex; flex-direction: column; }
-.repo-row { display: grid; grid-template-columns: minmax(190px, 1.4fr) minmax(165px, 1fr) 115px 150px auto; align-items: center; gap: 14px; padding: 15px 8px; border-top: 1px solid rgba(142, 163, 194, .1); }
+.repo-row { display: grid; grid-template-columns: minmax(190px, 1.4fr) minmax(165px, 1fr) 115px 48px auto; align-items: center; gap: 14px; padding: 15px 8px; border-top: 1px solid rgba(142, 163, 194, .1); }
 .repo-main { min-width: 0; }
 .repo-name { display: block; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .repo-upstream { display: block; margin-top: 5px; font-size: 10px; color: #8293aa; overflow-wrap: anywhere; }
@@ -100,7 +100,6 @@ main { padding: 42px 0 55px; }
 .badge.danger { color: var(--red); border-color: rgba(255, 119, 119, .22); background: rgba(255, 119, 119, .08); }
 .badge.muted { color: #9aa9bd; border-color: #31445f; background: #192a41; }
 .repo-controls { display: flex; align-items: center; gap: 7px; justify-content: end; }
-.interval-select { border: 1px solid #30435e; background: #142137; color: #cbd7e8; border-radius: 7px; padding: 6px 7px; font-size: 10px; width: 108px; max-width: 108px; }
 .switch { position: relative; width: 34px; height: 19px; border: 0; border-radius: 20px; padding: 0; background: #34445a; transition: .2s; flex: 0 0 auto; }
 .switch::after { content: ""; position: absolute; width: 13px; height: 13px; top: 3px; left: 3px; border-radius: 50%; background: #dbe3ee; transition: .2s; }
 .switch.on { background: #6d60dc; }
@@ -130,7 +129,7 @@ main { padding: 42px 0 55px; }
 .toast { position: fixed; z-index: 10; bottom: 24px; left: 50%; transform: translateX(-50%); background: #e8edf6; color: #172238; border-radius: 9px; box-shadow: var(--shadow); padding: 11px 16px; font-size: 12px; max-width: min(90vw, 520px); }
 @media (max-width: 960px) {
   .login-view { gap: 32px; padding-inline: 0; }
-  .repo-row { grid-template-columns: minmax(150px, 1.2fr) minmax(130px, 1fr) 100px 140px; }
+  .repo-row { grid-template-columns: minmax(150px, 1.2fr) minmax(130px, 1fr) 100px 48px; }
   .repo-actions { grid-column: 2 / -1; }
 }
 @media (max-width: 640px) {

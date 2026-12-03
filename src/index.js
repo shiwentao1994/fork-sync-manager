@@ -14,8 +14,6 @@ import {
   readSession,
 } from "./security.js";
 
-const ALLOWED_INTERVALS = new Set([60, 120, 180, 360, 720, 1440]);
-const CRON_BATCH_SIZE = 10;
 const LOCK_SECONDS = 120;
 const PAT_INSTALLATION_ID = -1;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
@@ -24,6 +22,22 @@ const LOGIN_LOCK_SECONDS = 15 * 60;
 
 function nowSeconds() {
   return Math.floor(Date.now() / 1000);
+}
+
+function formatBeijingTime(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return values.year + "-" + values.month + "-" + values.day + " " +
+    values.hour + ":" + values.minute + ":" + values.second + "（北京时间）";
 }
 
 function requiredSecrets(env) {
@@ -181,7 +195,7 @@ async function getTrackedRepositories(env, session) {
   await requireInstallation(env, session);
   const result = await env.DB.prepare(
     "SELECT id, github_repo_id, owner_login, repo_name, full_name, upstream_owner, upstream_repo, " +
-    "branch, upstream_branch, auto_sync, interval_minutes, next_check_at, last_sync_at, " +
+    "branch, upstream_branch, auto_sync, last_sync_at, " +
     "last_status, last_message, created_at FROM tracked_repositories " +
     "WHERE installation_id = ? ORDER BY full_name COLLATE NOCASE",
   ).bind(PAT_INSTALLATION_ID).all();
@@ -231,14 +245,14 @@ async function notifySyncResult(env, repo, triggerType, status, message, details
     "**触发方式：** " + notificationTriggerLabel(triggerType),
     "**结果：** " + (status === "success" ? "同步成功" : status === "conflict" ? "同步冲突" : "执行失败"),
     "**详情：** " + message,
-    "**时间：** " + new Date().toISOString(),
+    "**时间：** " + formatBeijingTime(),
   ];
   if (Number.isFinite(details.behindBy)) lines.push("**上游领先提交数：** " + details.behindBy);
   try {
     const result = await sendServerChanNotification(env, {
       title,
       desp: lines.join("\n\n"),
-      tags: succeeded ? "分叉仓库同步|同步成功" : "分叉仓库同步|同步失败",
+      tags: "Fork",
       short: repo.full_name + " · " + (succeeded ? "同步成功" : "同步失败"),
     });
     if (!result.ok) {
@@ -271,7 +285,7 @@ function userFacingOperationError(error, fallback) {
   return /[\u3400-\u9fff]/.test(message) ? message : fallback;
 }
 
-async function syncRepository(env, repo, triggerType, referenceTimeSeconds = nowSeconds()) {
+async function syncRepository(env, repo, triggerType) {
   const claimed = await claimRepositoryLock(env, repo.id);
   if (!claimed) return { id: repo.id, status: "skipped", message: "仓库正在同步，跳过本次任务。" };
 
@@ -313,12 +327,9 @@ async function syncRepository(env, repo, triggerType, referenceTimeSeconds = now
     await notifySyncResult(env, repo, triggerType, "error", message);
     return { id: repo.id, status: "error", message };
   } finally {
-    const nextCheckAt = repo.auto_sync
-      ? referenceTimeSeconds + (Number(repo.interval_minutes) || 60) * 60
-      : null;
     await env.DB.prepare(
-      "UPDATE tracked_repositories SET locked_until = NULL, next_check_at = ?, updated_at = ? WHERE id = ?",
-    ).bind(nextCheckAt, new Date().toISOString(), repo.id).run();
+      "UPDATE tracked_repositories SET locked_until = NULL, updated_at = ? WHERE id = ?",
+    ).bind(new Date().toISOString(), repo.id).run();
   }
 }
 
@@ -346,14 +357,14 @@ async function checkRepository(env, repo) {
     await insertSyncLog(env, repo, "manual_check", "error", message, { httpStatus: error.status || null });
     return { id: repo.id, status: "error", message };
   } finally {
-    // 手动检查不会改变自动检查计划时间，也不会触发同步。
+    // 手动检查不会触发同步，也不会改变自动同步开关。
     await env.DB.prepare(
       "UPDATE tracked_repositories SET locked_until = NULL, updated_at = ? WHERE id = ?",
     ).bind(new Date().toISOString(), repo.id).run();
   }
 }
 
-async function processCron(env, scheduledTimeSeconds = nowSeconds()) {
+async function processCron(env) {
   const now = nowSeconds();
   await env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now).run().catch(() => {});
   await env.DB.prepare("DELETE FROM sync_logs WHERE created_at < datetime('now', '-90 days')").run();
@@ -361,12 +372,11 @@ async function processCron(env, scheduledTimeSeconds = nowSeconds()) {
 
   const due = await env.DB.prepare(
     "SELECT * FROM tracked_repositories WHERE installation_id = ? AND auto_sync = 1 " +
-    "AND next_check_at IS NOT NULL AND next_check_at <= ? " +
-    "AND (locked_until IS NULL OR locked_until < ?) ORDER BY next_check_at ASC LIMIT ?",
-  ).bind(PAT_INSTALLATION_ID, now, now, CRON_BATCH_SIZE).all();
+    "AND (locked_until IS NULL OR locked_until < ?) ORDER BY id ASC",
+  ).bind(PAT_INSTALLATION_ID, now).all();
 
   for (const repo of due.results || []) {
-    await syncRepository(env, repo, "cron", scheduledTimeSeconds);
+    await syncRepository(env, repo, "cron");
   }
 }
 
@@ -465,7 +475,7 @@ async function handleApi(request, env, url) {
     const result = await sendServerChanNotification(env, {
       title: "分叉仓库自动同步管理器：通知测试",
       desp: "✅ **Server酱³ 通知已成功连接。**\n\n之后仓库同步成功或发生同步失败时，将通过此渠道发送通知。",
-      tags: "ForkSync|测试",
+      tags: "Fork",
       short: "Server酱³ 通知测试成功",
     });
     if (!result.ok) return json({ error: result.message, httpStatus: result.httpStatus || null, code: result.code }, 502);
@@ -515,8 +525,8 @@ async function handleApi(request, env, url) {
       await env.DB.prepare(
         "INSERT INTO tracked_repositories " +
         "(installation_id, github_repo_id, owner_login, repo_name, full_name, upstream_owner, upstream_repo, " +
-        "branch, upstream_branch, auto_sync, interval_minutes, next_check_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 60, NULL) " +
+        "branch, upstream_branch, auto_sync) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0) " +
         "ON CONFLICT(github_repo_id) DO UPDATE SET installation_id = excluded.installation_id, " +
         "owner_login = excluded.owner_login, repo_name = excluded.repo_name, full_name = excluded.full_name, " +
         "upstream_owner = excluded.upstream_owner, upstream_repo = excluded.upstream_repo, " +
@@ -546,12 +556,9 @@ async function handleApi(request, env, url) {
     const repo = await getTrackedRepositoryForUser(env, session, repoRoute.id);
     const body = await request.json().catch(() => ({}));
     const autoSync = typeof body.auto_sync === "boolean" ? (body.auto_sync ? 1 : 0) : Number(repo.auto_sync);
-    const interval = body.interval_minutes === undefined ? Number(repo.interval_minutes) : Number(body.interval_minutes);
-    if (!ALLOWED_INTERVALS.has(interval)) return json({ error: "同步间隔只支持 1、2、3、6、12 或 24 小时。" }, 400);
-    const nextCheckAt = autoSync ? nowSeconds() : null;
     await env.DB.prepare(
-      "UPDATE tracked_repositories SET auto_sync = ?, interval_minutes = ?, next_check_at = ?, updated_at = ? WHERE id = ?",
-    ).bind(autoSync, interval, nextCheckAt, new Date().toISOString(), repo.id).run();
+      "UPDATE tracked_repositories SET auto_sync = ?, updated_at = ? WHERE id = ?",
+    ).bind(autoSync, new Date().toISOString(), repo.id).run();
     return json({ ok: true });
   }
 
@@ -639,7 +646,7 @@ export default {
     }
   },
 
-  async scheduled(controller, env, ctx) {
-    ctx.waitUntil(processCron(env, Math.floor(controller.scheduledTime / 1000)));
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(processCron(env));
   },
 };
