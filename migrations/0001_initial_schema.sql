@@ -75,6 +75,12 @@ CREATE TABLE scheduler_state (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE github_write_throttle (
+  singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+  next_allowed_at_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 CREATE TABLE sync_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   repository_id INTEGER NOT NULL REFERENCES tracked_repositories(id) ON DELETE CASCADE,
