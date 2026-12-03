@@ -59,7 +59,10 @@ async function waitForGitHubWriteSlot(env) {
     GITHUB_WRITE_INTERVAL_SECONDS,
     new Date().toISOString(),
   ).first();
-  const waitMs = Math.max(0, (Number(slot?.locked_until) - nowSeconds()) * 1000);
+  if (!slot || !Number.isFinite(Number(slot.locked_until))) {
+    throw new Error("无法预留 GitHub 写入时隙，请稍后重试。");
+  }
+  const waitMs = Math.max(0, (Number(slot.locked_until) - nowSeconds()) * 1000);
   if (waitMs > 0) await sleep(waitMs);
 }
 
