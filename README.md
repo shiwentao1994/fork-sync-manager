@@ -1,6 +1,6 @@
 # 分叉仓库自动同步管理器（Fork Sync Manager）
 
-一个运行在 **Cloudflare Workers + D1** 上的 GitHub Fork 自动同步面板。网页、提示和部署教程均为中文。支持选择自己拥有的 Fork 仓库、独立设置检查间隔、直接快进同步上游更新、查看历史记录，并通过 Server酱³ 接收成功/失败通知。
+一个运行在 **Cloudflare Workers + D1** 上的 GitHub Fork 自动同步面板。网页、提示和部署教程均为中文。支持选择自己拥有的 Fork 仓库、按每日北京时间 12:00 自动检查并快进同步上游更新、手动检查与同步、查看历史记录，并通过 Server酱³ 接收通知。
 
 ## 快速部署
 
@@ -10,7 +10,15 @@
 
 点击按钮后，Cloudflare 会把源码复制到你自己的 GitHub 账号、自动配置 Workers Builds，并根据 Wrangler 配置创建 D1、更新资源 ID。项目的 deploy 脚本会先应用 D1 migrations，再部署 Worker。第一次部署后仍需在 Cloudflare 中设置 PAT、管理员密码等 Secret；这些值不会存入 GitHub 仓库。
 
-## v0.4.4 本次更新
+## v0.5.0 本次更新
+
+- 自动检查统一为每天 **北京时间 12:00**；Cloudflare Cron 按 UTC 执行，因此 Wrangler 配置为 `0 4 * * *`。
+- 移除每仓库检查间隔设置。每个仓库只保留「开启 / 暂停自动同步」开关；只有开启的仓库才会进入每日自动检查与同步。
+- 新增 D1 迁移 `0005_daily_noon_schedule.sql`，移除旧的 `interval_minutes` 和 `next_check_at` 字段，同时保留仓库数据、自动同步开关和历史日志。
+- Server酱³ 推送时间显示为北京时间，所有通知类型统一使用标签 `Fork`。
+- 保留手动「检查更新」、单仓「立即同步」和「立即同步全部」功能；手动检查仍只比较上游差异，不执行同步。
+
+## v0.4.4 历史更新
 
 - 移除 GitHub App、OAuth 回调、App ID、私钥和安装步骤。
 - 改为 **GitHub Fine-grained Personal Access Token（细粒度个人访问令牌，Fine-grained PAT）**。
@@ -117,7 +125,7 @@ wrangler d1 migrations apply DB --remote
 wrangler deploy
 ```
 
-部署后可在 Cloudflare → Workers & Pages → fork-sync-manager → Settings → Bindings 确认 D1 绑定名称为 `DB`；Settings → Triggers 确认 Cron 为 `0 * * * *`。
+部署后可在 Cloudflare → Workers & Pages → fork-sync-manager → Settings → Bindings 确认 D1 绑定名称为 `DB`；Settings → Triggers 确认 Cron 为 `0 4 * * *`（每天北京时间 12:00）。
 
 ### 第 5 步：配置 Cloudflare Secrets
 
@@ -183,7 +191,7 @@ https://你的Worker域名/api/health
 
 如果 Deploy command 已成功运行 `npm run deploy`，D1 migrations 会自动执行，无需再手工创建表。
 
-若需手动执行：Cloudflare → D1 → fork-sync-manager → Console，依次复制并执行 `migrations/0001_init.sql`、`migrations/0002_auth_rate_limit.sql`、`migrations/0003_manual_check.sql` 与 `migrations/0004_intervals_2h_3h.sql` 的全部 SQL。
+若需手动执行：Cloudflare → D1 → fork-sync-manager → Console，依次复制并执行 `migrations/0001_init.sql`、`migrations/0002_auth_rate_limit.sql`、`migrations/0003_manual_check.sql`、`migrations/0004_intervals_2h_3h.sql` 与 `migrations/0005_daily_noon_schedule.sql` 的全部 SQL。
 
 ### 第 5 步：添加 Secrets
 
@@ -196,7 +204,7 @@ https://你的Worker域名/api/health
 3. Worker 会在服务器端用 `GITHUB_TOKEN` 请求 GitHub `/user` 验证令牌，页面不会接触 PAT。
 4. 点击「从 GitHub 选择仓库」。
 5. 勾选需要管理的 Fork，点击「添加所选仓库」。
-6. 对每个仓库开启自动同步，选择 1、2、3、6、12 或 24 小时。
+6. 对需要自动更新的仓库开启「自动同步」开关；关闭的仓库不会参与每日定时检查。
 7. 需要立即更新时，点击单仓「立即同步」或「立即同步全部」。
 
 当前只显示 PAT 授权范围内、且属于本人账号的 Fork。只支持 Fork 与上游默认分支名称一致的仓库；目前同步默认分支，不提供多分支选择。
@@ -204,7 +212,7 @@ https://你的Worker域名/api/health
 ## 五、同步方式与边界
 
 - 「检查更新」只读取上游与 Fork 的提交差异；发现更新时显示「发现更新」并写入执行记录，不会自动拉取或合并上游提交。需要更新时，再点击「立即同步」。
-- 手动检查不会重置下一次自动检查时间；即使暂停自动同步，也可以手动检查。
+- 手动「检查更新」只检查上游差异，不会执行合并，也不会改变自动同步开关；暂停自动同步时仍可手动检查。
 
 - 使用 GitHub Compare API 比较上游和 Fork 的默认分支。
 - 只有上游确实领先时，才调用 `POST /repos/{owner}/{repo}/merge-upstream`。
@@ -212,10 +220,10 @@ https://你的Worker域名/api/health
 - HTTP 409 记录为同步冲突并推送失败通知，不会误报为「已是最新」。
 - 无更新和任务锁定跳过不推送；同步成功、冲突、执行失败通过 Server酱³ 通知。
 - D1 日志保留最近 90 天。
-- Cron 每小时 UTC 整点运行，每轮最多自动处理 10 个到期仓库；超过 10 个的会在后续调度继续处理。
+- Cron 每天 04:00 UTC（北京时间 12:00）运行，自动处理所有已开启自动同步且当前未被其他任务锁定的仓库。
 - 令牌过期或撤销后，在 GitHub 重新生成 PAT，并在 Cloudflare 更新 Secret `GITHUB_TOKEN`。
 - 登录失败限制：15 分钟窗口内连续 5 次输错，锁定 15 分钟。
-- 新增 2 小时和 3 小时检查间隔；迁移脚本会调整 D1 检查间隔约束，同时保留现有仓库配置和历史日志。
+- `0005_daily_noon_schedule.sql` 会移除旧检查间隔字段，并完整保留现有仓库配置、自动同步开关及历史日志。
 
 ## 六、从 v0.3 升级
 
