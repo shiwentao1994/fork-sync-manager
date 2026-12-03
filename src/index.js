@@ -16,7 +16,6 @@ import {
 const ALLOWED_INTERVALS = new Set([60, 360, 720, 1440]);
 const CRON_BATCH_SIZE = 10;
 const LOCK_SECONDS = 120;
-// 兼容原 D1 表结构：PAT 单用户模式使用固定内部关联编号，不再创建或安装 GitHub App。
 const PAT_INSTALLATION_ID = -1;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 const LOGIN_MAX_ATTEMPTS = 5;
@@ -26,7 +25,14 @@ function nowSeconds() {
   return Math.floor(Date.now() / 1000);
 }
 
+function requiredSecrets(env) {
+  return ["GITHUB_TOKEN", "ADMIN_PASSWORD", "SESSION_SECRET"].filter((key) => !env[key]);
+}
 
+async function currentSession(request, env) {
+  if (!env.SESSION_SECRET) return null;
+  return readSession(request, env.SESSION_SECRET);
+}
 
 function safeEqual(left, right) {
   const a = new TextEncoder().encode(String(left));
@@ -46,7 +52,9 @@ async function hashClientIp(request, secret) {
 
 async function loginRateLimit(env, request) {
   const ipHash = await hashClientIp(request, env.SESSION_SECRET);
-  const row = await env.DB.prepare("SELECT attempts, window_started_at, locked_until FROM login_attempts WHERE ip_hash = ?").bind(ipHash).first();
+  const row = await env.DB.prepare(
+    "SELECT attempts, window_started_at, locked_until FROM login_attempts WHERE ip_hash = ?",
+  ).bind(ipHash).first();
   const now = nowSeconds();
   if (row && row.locked_until && Number(row.locked_until) > now) {
     return { allowed: false, retryAfter: Number(row.locked_until) - now, ipHash };
@@ -54,7 +62,13 @@ async function loginRateLimit(env, request) {
   if (!row || now - Number(row.window_started_at) >= LOGIN_WINDOW_SECONDS) {
     return { allowed: true, ipHash, attempts: 0, reset: true, windowStartedAt: now };
   }
-  return { allowed: true, ipHash, attempts: Number(row.attempts) || 0, reset: false, windowStartedAt: Number(row.window_started_at) || now };
+  return {
+    allowed: true,
+    ipHash,
+    attempts: Number(row.attempts) || 0,
+    reset: false,
+    windowStartedAt: Number(row.window_started_at) || now,
+  };
 }
 
 async function recordLoginFailure(env, rate) {
@@ -62,7 +76,8 @@ async function recordLoginFailure(env, rate) {
   const lockedUntil = attempts >= LOGIN_MAX_ATTEMPTS ? nowSeconds() + LOGIN_LOCK_SECONDS : null;
   await env.DB.prepare(
     "INSERT INTO login_attempts (ip_hash, attempts, window_started_at, locked_until) VALUES (?, ?, ?, ?) " +
-    "ON CONFLICT(ip_hash) DO UPDATE SET attempts = excluded.attempts, window_started_at = excluded.window_started_at, locked_until = excluded.locked_until",
+    "ON CONFLICT(ip_hash) DO UPDATE SET attempts = excluded.attempts, " +
+    "window_started_at = excluded.window_started_at, locked_until = excluded.locked_until",
   ).bind(rate.ipHash, attempts, rate.windowStartedAt, lockedUntil).run();
 }
 
@@ -70,15 +85,11 @@ async function clearLoginFailures(env, ipHash) {
   await env.DB.prepare("DELETE FROM login_attempts WHERE ip_hash = ?").bind(ipHash).run();
 }
 
-async function currentSession(request, env) {
-  if (!env.SESSION_SECRET) return null;
-  return readSession(request, env.SESSION_SECRET);
-}
-
 async function installationForUser(env, session) {
   if (!session) return null;
   return env.DB.prepare(
-    "SELECT installation_id, account_login, account_type, github_user_id FROM installations WHERE installation_id = ? AND github_user_id = ? LIMIT 1",
+    "SELECT installation_id, account_login, account_type, github_user_id " +
+    "FROM installations WHERE installation_id = ? AND github_user_id = ? LIMIT 1",
   ).bind(PAT_INSTALLATION_ID, session.id).first();
 }
 
@@ -93,7 +104,7 @@ async function requireInstallation(env, session) {
 }
 
 function routeId(pathname, prefix) {
-  if (!pathname.startsWith(`${prefix}/`)) return null;
+  if (!pathname.startsWith(prefix + "/")) return null;
   const parts = pathname.slice(prefix.length + 1).split("/");
   if (!/^\d+$/.test(parts[0]) || parts.length > 2) return null;
   if (parts.length === 2 && parts[1] !== "sync") return null;
@@ -123,24 +134,21 @@ async function listForks(env) {
 }
 
 async function getTrackedRepositories(env, session) {
-  const installation = await requireInstallation(env, session);
+  await requireInstallation(env, session);
   const result = await env.DB.prepare(
-    `SELECT id, github_repo_id, owner_login, repo_name, full_name,
-            upstream_owner, upstream_repo, branch, upstream_branch,
-            auto_sync, interval_minutes, next_check_at, last_sync_at,
-            last_status, last_message, created_at
-       FROM tracked_repositories
-      WHERE installation_id = ?
-      ORDER BY full_name COLLATE NOCASE`,
-  ).bind(installation.installation_id).all();
+    "SELECT id, github_repo_id, owner_login, repo_name, full_name, upstream_owner, upstream_repo, " +
+    "branch, upstream_branch, auto_sync, interval_minutes, next_check_at, last_sync_at, " +
+    "last_status, last_message, created_at FROM tracked_repositories " +
+    "WHERE installation_id = ? ORDER BY full_name COLLATE NOCASE",
+  ).bind(PAT_INSTALLATION_ID).all();
   return result.results || [];
 }
 
 async function getTrackedRepositoryForUser(env, session, id) {
-  const installation = await requireInstallation(env, session);
+  await requireInstallation(env, session);
   const repo = await env.DB.prepare(
     "SELECT * FROM tracked_repositories WHERE id = ? AND installation_id = ?",
-  ).bind(id, installation.installation_id).first();
+  ).bind(id, PAT_INSTALLATION_ID).first();
   if (!repo) {
     const error = new Error("仓库不存在，或当前账号无权访问。");
     error.status = 404;
@@ -152,23 +160,16 @@ async function getTrackedRepositoryForUser(env, session, id) {
 async function insertSyncLog(env, repo, triggerType, status, message, extra = {}) {
   const safeMessage = String(message || "").slice(0, 1000);
   await env.DB.prepare(
-    `INSERT INTO sync_logs
-      (repository_id, trigger_type, status, http_status, ahead_by, behind_by, message)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    "INSERT INTO sync_logs (repository_id, trigger_type, status, http_status, ahead_by, behind_by, message) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).bind(
-    repo.id,
-    triggerType,
-    status,
-    extra.httpStatus ?? null,
-    extra.aheadBy ?? null,
-    extra.behindBy ?? null,
-    safeMessage,
+    repo.id, triggerType, status,
+    extra.httpStatus ?? null, extra.aheadBy ?? null, extra.behindBy ?? null, safeMessage,
   ).run();
+  const timestamp = new Date().toISOString();
   await env.DB.prepare(
-    `UPDATE tracked_repositories
-        SET last_sync_at = ?, last_status = ?, last_message = ?, updated_at = ?
-      WHERE id = ?`,
-  ).bind(new Date().toISOString(), status, safeMessage, new Date().toISOString(), repo.id).run();
+    "UPDATE tracked_repositories SET last_sync_at = ?, last_status = ?, last_message = ?, updated_at = ? WHERE id = ?",
+  ).bind(timestamp, status, safeMessage, timestamp, repo.id).run();
 }
 
 function notificationTriggerLabel(triggerType) {
@@ -177,26 +178,24 @@ function notificationTriggerLabel(triggerType) {
 
 async function notifySyncResult(env, repo, triggerType, status, message, details = {}) {
   if (!env.SC3_SENDKEY || !["success", "conflict", "error"].includes(status)) return;
-
   const succeeded = status === "success";
-  const title = `${succeeded ? "✅ 分叉仓库同步成功" : "❌ 分叉仓库同步失败"}：${repo.full_name}`;
+  const title = (succeeded ? "✅ 分叉仓库同步成功：" : "❌ 分叉仓库同步失败：") + repo.full_name;
   const lines = [
-    `**仓库：** [${repo.full_name}](https://github.com/${encodeURIComponent(repo.owner_login)}/${encodeURIComponent(repo.repo_name)})`,
-    `**上游：** ${repo.upstream_owner}/${repo.upstream_repo}`,
-    `**分支：** ${repo.branch}`,
-    `**触发方式：** ${notificationTriggerLabel(triggerType)}`,
-    `**结果：** ${status === "success" ? "同步成功" : status === "conflict" ? "同步冲突" : "执行失败"}`,
-    `**详情：** ${message}`,
-    `**时间：** ${new Date().toISOString()}`,
+    "**仓库：** [" + repo.full_name + "](https://github.com/" + encodeURIComponent(repo.owner_login) + "/" + encodeURIComponent(repo.repo_name) + ")",
+    "**上游：** " + repo.upstream_owner + "/" + repo.upstream_repo,
+    "**分支：** " + repo.branch,
+    "**触发方式：** " + notificationTriggerLabel(triggerType),
+    "**结果：** " + (status === "success" ? "同步成功" : status === "conflict" ? "同步冲突" : "执行失败"),
+    "**详情：** " + message,
+    "**时间：** " + new Date().toISOString(),
   ];
-  if (Number.isFinite(details.behindBy)) lines.push(`**上游领先提交数：** ${details.behindBy}`);
-
+  if (Number.isFinite(details.behindBy)) lines.push("**上游领先提交数：** " + details.behindBy);
   try {
     const result = await sendServerChanNotification(env, {
       title,
       desp: lines.join("\n\n"),
       tags: succeeded ? "分叉仓库同步|同步成功" : "分叉仓库同步|同步失败",
-      short: `${repo.full_name} · ${succeeded ? "同步成功" : "同步失败"}`,
+      short: repo.full_name + " · " + (succeeded ? "同步成功" : "同步失败"),
     });
     if (!result.ok) {
       console.warn("Server酱³ 推送发送失败", {
@@ -207,7 +206,6 @@ async function notifySyncResult(env, repo, triggerType, status, message, details
       });
     }
   } catch (error) {
-    // 推送服务暂时不可用时，不能回滚或误报 GitHub 同步本身的结果。
     console.warn("Server酱³ 推送调用异常", {
       repository: repo.full_name,
       message: error.message || "未知推送错误",
@@ -218,77 +216,54 @@ async function notifySyncResult(env, repo, triggerType, status, message, details
 async function claimRepositoryLock(env, repoId) {
   const now = nowSeconds();
   const result = await env.DB.prepare(
-    `UPDATE tracked_repositories
-        SET locked_until = ?
-      WHERE id = ? AND (locked_until IS NULL OR locked_until < ?)`,
+    "UPDATE tracked_repositories SET locked_until = ? " +
+    "WHERE id = ? AND (locked_until IS NULL OR locked_until < ?)",
   ).bind(now + LOCK_SECONDS, repoId, now).run();
-  return (result.meta?.changes || 0) > 0;
+  return (result.meta && result.meta.changes || 0) > 0;
 }
 
 async function syncRepository(env, repo, triggerType, referenceTimeSeconds = nowSeconds()) {
   const claimed = await claimRepositoryLock(env, repo.id);
-  if (!claimed) {
-    return { id: repo.id, status: "skipped", message: "仓库正在同步，跳过本次任务。" };
-  }
+  if (!claimed) return { id: repo.id, status: "skipped", message: "仓库正在同步，跳过本次任务。" };
 
   try {
     const comparison = await compareForkToUpstream(env.GITHUB_TOKEN, repo);
-    const aheadBy = Number(comparison.data?.ahead_by || 0);
-    const behindBy = Number(comparison.data?.behind_by || 0);
+    const aheadBy = Number(comparison.data && comparison.data.ahead_by || 0);
+    const behindBy = Number(comparison.data && comparison.data.behind_by || 0);
 
     if (behindBy <= 0) {
-      finalStatus = "up_to_date";
       const message = aheadBy > 0
-        ? `上游没有新提交；Fork 领先上游 ${aheadBy} 个提交。`
+        ? "上游没有新提交；Fork 领先上游 " + aheadBy + " 个提交。"
         : "上游没有新提交，当前 Fork 已是最新。";
-      await insertSyncLog(env, repo, triggerType, finalStatus, message, {
-        httpStatus: comparison.status,
-        aheadBy,
-        behindBy,
+      await insertSyncLog(env, repo, triggerType, "up_to_date", message, {
+        httpStatus: comparison.status, aheadBy, behindBy,
       });
-      response = { id: repo.id, status: finalStatus, message, aheadBy, behindBy };
-      return response;
+      return { id: repo.id, status: "up_to_date", message, aheadBy, behindBy };
     }
 
     try {
       const synced = await mergeUpstream(env.GITHUB_TOKEN, repo);
-      finalStatus = "success";
-      const message = synced.data?.message || `同步成功，上游领先 ${behindBy} 个提交。`;
-      await insertSyncLog(env, repo, triggerType, finalStatus, message, {
-        httpStatus: synced.status,
-        aheadBy,
-        behindBy,
+      const message = synced.data && synced.data.message || "同步成功，上游领先 " + behindBy + " 个提交。";
+      await insertSyncLog(env, repo, triggerType, "success", message, {
+        httpStatus: synced.status, aheadBy, behindBy,
       });
-      await notifySyncResult(env, repo, triggerType, finalStatus, message, { aheadBy, behindBy });
-      response = { id: repo.id, status: finalStatus, message, aheadBy, behindBy };
-      return response;
+      await notifySyncResult(env, repo, triggerType, "success", message, { aheadBy, behindBy });
+      return { id: repo.id, status: "success", message, aheadBy, behindBy };
     } catch (error) {
-      if (error.status === 409) {
-        finalStatus = "conflict";
-        const message = `同步冲突：上游领先 ${behindBy} 个提交，GitHub 无法快进同步。请检查 Fork 中的独有提交。`;
-        await insertSyncLog(env, repo, triggerType, finalStatus, message, {
-          httpStatus: error.status,
-          aheadBy,
-          behindBy,
-        });
-        await notifySyncResult(env, repo, triggerType, finalStatus, message, { aheadBy, behindBy });
-        response = { id: repo.id, status: finalStatus, message, aheadBy, behindBy };
-        return response;
-      }
-      throw error;
+      if (error.status !== 409) throw error;
+      const message = "同步冲突：上游领先 " + behindBy + " 个提交，GitHub 无法快进同步。请检查 Fork 中的独有提交。";
+      await insertSyncLog(env, repo, triggerType, "conflict", message, {
+        httpStatus: error.status, aheadBy, behindBy,
+      });
+      await notifySyncResult(env, repo, triggerType, "conflict", message, { aheadBy, behindBy });
+      return { id: repo.id, status: "conflict", message, aheadBy, behindBy };
     }
   } catch (error) {
-    finalStatus = "error";
-    const message = `同步失败（${error.status || "网络/运行时"}）：${error.message || "未知错误"}`;
-    await insertSyncLog(env, repo, triggerType, finalStatus, message, {
-      httpStatus: error.status || null,
-    });
-    await notifySyncResult(env, repo, triggerType, finalStatus, message);
-    response = { id: repo.id, status: finalStatus, message };
-    return response;
+    const message = "同步失败（" + (error.status || "网络/运行时") + "）：" + (error.message || "未知错误");
+    await insertSyncLog(env, repo, triggerType, "error", message, { httpStatus: error.status || null });
+    await notifySyncResult(env, repo, triggerType, "error", message);
+    return { id: repo.id, status: "error", message };
   } finally {
-    // 自动 Cron 同步使用 Cloudflare 计划触发时间作为基准，避免实际执行的几秒偏差错过下一轮整点。
-    // 手动同步则使用调用时刻作为基准，下一次自动检查在所选间隔到期后进行。
     const nextCheckAt = repo.auto_sync
       ? referenceTimeSeconds + (Number(repo.interval_minutes) || 60) * 60
       : null;
@@ -310,14 +285,13 @@ async function processCron(env, scheduledTimeSeconds = nowSeconds()) {
     "AND (locked_until IS NULL OR locked_until < ?) ORDER BY next_check_at ASC LIMIT ?",
   ).bind(PAT_INSTALLATION_ID, now, now, CRON_BATCH_SIZE).all();
 
-  for (const repo of (due.results || [])) {
+  for (const repo of due.results || []) {
     await syncRepository(env, repo, "cron", scheduledTimeSeconds);
   }
 }
 
 async function handleAuth(request, env) {
   const pathname = new URL(request.url).pathname;
-
   if (pathname === "/auth/login" && request.method === "POST") {
     if (!isSameOrigin(request)) return json({ error: "Origin 校验失败" }, 403);
     const missing = requiredSecrets(env);
@@ -329,7 +303,6 @@ async function handleAuth(request, env) {
         "Retry-After": String(rate.retryAfter),
       });
     }
-
     const body = await request.json().catch(() => ({}));
     const password = typeof body.password === "string" ? body.password : "";
     if (!password || password.length > 512 || !safeEqual(password, env.ADMIN_PASSWORD)) {
@@ -341,11 +314,13 @@ async function handleAuth(request, env) {
       const user = await getAuthenticatedGitHubUser(env.GITHUB_TOKEN);
       await env.DB.prepare(
         "INSERT INTO users (github_user_id, login, avatar_url, last_login_at) VALUES (?, ?, ?, ?) " +
-        "ON CONFLICT(github_user_id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url, last_login_at = excluded.last_login_at",
+        "ON CONFLICT(github_user_id) DO UPDATE SET login = excluded.login, " +
+        "avatar_url = excluded.avatar_url, last_login_at = excluded.last_login_at",
       ).bind(user.id, user.login, user.avatar_url || null, new Date().toISOString()).run();
       await env.DB.prepare(
         "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, 'User', ?) " +
-        "ON CONFLICT(installation_id) DO UPDATE SET account_login = excluded.account_login, account_type = 'User', github_user_id = excluded.github_user_id",
+        "ON CONFLICT(installation_id) DO UPDATE SET account_login = excluded.account_login, " +
+        "account_type = 'User', github_user_id = excluded.github_user_id",
       ).bind(PAT_INSTALLATION_ID, user.login, user.id).run();
       await clearLoginFailures(env, rate.ipHash);
       const cookie = await createSessionCookie(user, env.SESSION_SECRET, request.url);
@@ -362,7 +337,6 @@ async function handleAuth(request, env) {
     if (!isSameOrigin(request)) return json({ error: "Origin 校验失败" }, 403);
     return json({ ok: true }, 200, { "Set-Cookie": await clearSessionCookie(request.url) });
   }
-
   return null;
 }
 
@@ -382,11 +356,14 @@ async function handleApi(request, env, url) {
       "SELECT github_user_id AS id, login, avatar_url FROM users WHERE github_user_id = ?",
     ).bind(session.id).first();
     const installation = await installationForUser(env, session);
-    return json({ user, installation: installation ? {
-      installation_id: installation.installation_id,
-      account_login: installation.account_login,
-      account_type: installation.account_type,
-    } : null });
+    return json({
+      user,
+      installation: installation ? {
+        installation_id: installation.installation_id,
+        account_login: installation.account_login,
+        account_type: installation.account_type,
+      } : null,
+    });
   }
 
   if (!session) return json({ error: "请先使用管理员密码登录。" }, 401);
@@ -401,19 +378,15 @@ async function handleApi(request, env, url) {
   }
 
   if (pathname === "/api/notifications/test" && method === "POST") {
-    if (!env.SC3_SENDKEY) return json({ error: "尚未配置 SC3_SENDKEY。请先在 Cloudflare Worker 的 Settings → Variables and Secrets 中添加 Secret。" }, 400);
-    try {
-      const result = await sendServerChanNotification(env, {
-        title: "分叉仓库自动同步管理器：通知测试",
-        desp: "✅ **Server酱³ 通知已成功连接。**\n\n之后仓库同步成功或发生同步失败时，将通过此渠道发送通知。",
-        tags: "ForkSync|测试",
-        short: "Server酱³ 通知测试成功",
-      });
-      if (!result.ok) return json({ error: result.message, httpStatus: result.httpStatus || null, code: result.code }, 502);
-      return json({ ok: true, message: "测试通知已发送，请检查 Server酱³ App。" });
-    } catch (error) {
-      return json({ error: error.message || "发送测试通知失败" }, 400);
-    }
+    if (!env.SC3_SENDKEY) return json({ error: "尚未配置 SC3_SENDKEY。请先在 Cloudflare Worker 的 Variables and Secrets 中添加 Secret。" }, 400);
+    const result = await sendServerChanNotification(env, {
+      title: "分叉仓库自动同步管理器：通知测试",
+      desp: "✅ **Server酱³ 通知已成功连接。**\n\n之后仓库同步成功或发生同步失败时，将通过此渠道发送通知。",
+      tags: "ForkSync|测试",
+      short: "Server酱³ 通知测试成功",
+    });
+    if (!result.ok) return json({ error: result.message, httpStatus: result.httpStatus || null, code: result.code }, 502);
+    return json({ ok: true, message: "测试通知已发送，请检查 Server酱³ App。" });
   }
 
   if (pathname === "/api/github/forks" && method === "GET") {
@@ -427,57 +400,45 @@ async function handleApi(request, env, url) {
   }
 
   if (pathname === "/api/repos" && method === "GET") {
-    const repositories = await getTrackedRepositories(env, session);
-    return json({ repositories });
+    return json({ repositories: await getTrackedRepositories(env, session) });
   }
 
   if (pathname === "/api/repos/import" && method === "POST") {
     const installation = await requireInstallation(env, session);
     const body = await request.json().catch(() => ({}));
     const ids = Array.isArray(body.repository_ids)
-      ? [...new Set(body.repository_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))]
+      ? Array.from(new Set(body.repository_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)))
       : [];
     if (!ids.length || ids.length > 200) return json({ error: "请选择 1 到 200 个仓库。" }, 400);
-    const forks = await listForks(env, installation.installation_id);
+
+    const forks = await listForks(env);
     const lookup = new Map(forks.map((repo) => [Number(repo.id), repo]));
     let imported = 0;
     const skipped = [];
     for (const id of ids) {
       const repo = lookup.get(id);
       if (!repo) {
-        skipped.push({ id, reason: "仓库不在当前 GitHub App 安装授权范围内，或已不是 Fork。" });
+        skipped.push({ id, reason: "该仓库不在当前 Fine-grained PAT 的授权范围内，或已不是 Fork。" });
         continue;
       }
       if (!repo.compatible) {
-        skipped.push({ id, reason: `Fork 默认分支 ${repo.default_branch} 与上游默认分支 ${repo.upstream_default_branch} 不同，暂不自动导入。` });
+        skipped.push({ id, reason: "Fork 默认分支 " + repo.default_branch + " 与上游默认分支 " +
+          repo.upstream_default_branch + " 不同，暂不自动导入。" });
         continue;
       }
       await env.DB.prepare(
-        `INSERT INTO tracked_repositories
-          (installation_id, github_repo_id, owner_login, repo_name, full_name,
-           upstream_owner, upstream_repo, branch, upstream_branch, auto_sync,
-           interval_minutes, next_check_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 60, NULL)
-         ON CONFLICT(github_repo_id) DO UPDATE SET
-           installation_id = excluded.installation_id,
-           owner_login = excluded.owner_login,
-           repo_name = excluded.repo_name,
-           full_name = excluded.full_name,
-           upstream_owner = excluded.upstream_owner,
-           upstream_repo = excluded.upstream_repo,
-           branch = excluded.branch,
-           upstream_branch = excluded.upstream_branch,
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+        "INSERT INTO tracked_repositories " +
+        "(installation_id, github_repo_id, owner_login, repo_name, full_name, upstream_owner, upstream_repo, " +
+        "branch, upstream_branch, auto_sync, interval_minutes, next_check_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 60, NULL) " +
+        "ON CONFLICT(github_repo_id) DO UPDATE SET installation_id = excluded.installation_id, " +
+        "owner_login = excluded.owner_login, repo_name = excluded.repo_name, full_name = excluded.full_name, " +
+        "upstream_owner = excluded.upstream_owner, upstream_repo = excluded.upstream_repo, " +
+        "branch = excluded.branch, upstream_branch = excluded.upstream_branch, " +
+        "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
       ).bind(
-        installation.installation_id,
-        repo.id,
-        repo.owner_login,
-        repo.name,
-        repo.full_name,
-        repo.upstream_owner,
-        repo.upstream_repo,
-        repo.default_branch,
-        repo.default_branch,
+        installation.installation_id, repo.id, repo.owner_login, repo.name, repo.full_name,
+        repo.upstream_owner, repo.upstream_repo, repo.default_branch, repo.default_branch,
       ).run();
       imported++;
     }
@@ -498,9 +459,7 @@ async function handleApi(request, env, url) {
     if (!ALLOWED_INTERVALS.has(interval)) return json({ error: "同步间隔只支持 1、6、12 或 24 小时。" }, 400);
     const nextCheckAt = autoSync ? nowSeconds() : null;
     await env.DB.prepare(
-      `UPDATE tracked_repositories
-          SET auto_sync = ?, interval_minutes = ?, next_check_at = ?, updated_at = ?
-        WHERE id = ?`,
+      "UPDATE tracked_repositories SET auto_sync = ?, interval_minutes = ?, next_check_at = ?, updated_at = ? WHERE id = ?",
     ).bind(autoSync, interval, nextCheckAt, new Date().toISOString(), repo.id).run();
     return json({ ok: true });
   }
@@ -518,7 +477,9 @@ async function handleApi(request, env, url) {
     const targets = repositories.slice(offset, offset + 10);
     const fullRows = [];
     for (const item of targets) {
-      const row = await env.DB.prepare("SELECT * FROM tracked_repositories WHERE id = ?").bind(item.id).first();
+      const row = await env.DB.prepare(
+        "SELECT * FROM tracked_repositories WHERE id = ? AND installation_id = ?",
+      ).bind(item.id, PAT_INSTALLATION_ID).first();
       if (row) fullRows.push(row);
     }
     const results = [];
@@ -532,13 +493,10 @@ async function handleApi(request, env, url) {
     const requestedLimit = Number(url.searchParams.get("limit") || 50);
     const limit = Math.min(100, Math.max(1, Number.isFinite(requestedLimit) ? requestedLimit : 50));
     const result = await env.DB.prepare(
-      `SELECT l.id, l.repository_id, r.full_name, l.trigger_type, l.status,
-              l.http_status, l.ahead_by, l.behind_by, l.message, l.created_at
-         FROM sync_logs l
-         JOIN tracked_repositories r ON r.id = l.repository_id
-        WHERE r.installation_id = ?
-        ORDER BY l.id DESC
-        LIMIT ?`,
+      "SELECT l.id, l.repository_id, r.full_name, l.trigger_type, l.status, l.http_status, " +
+      "l.ahead_by, l.behind_by, l.message, l.created_at FROM sync_logs l " +
+      "JOIN tracked_repositories r ON r.id = l.repository_id " +
+      "WHERE r.installation_id = ? ORDER BY l.id DESC LIMIT ?",
     ).bind(installation.installation_id, limit).all();
     return json({ logs: result.results || [] });
   }
@@ -552,7 +510,7 @@ async function handleApi(request, env, url) {
       conflicts: repositories.filter((repo) => repo.last_status === "conflict").length,
       errors: repositories.filter((repo) => repo.last_status === "error").length,
     };
-    return json({ stats, account: installation?.account_login || null });
+    return json({ stats, account: installation && installation.account_login || null });
   }
 
   return json({ error: "API 路由不存在。" }, 404);
@@ -564,29 +522,26 @@ function withSecurityHeaders(response) {
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  headers.set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com");
+  headers.set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith("/auth/")) {
-        const response = await handleAuth(request, env, url);
+        const response = await handleAuth(request, env);
         if (response) return withSecurityHeaders(response);
       }
       if (url.pathname.startsWith("/api/")) {
-        const response = await handleApi(request, env, url);
-        return withSecurityHeaders(response);
+        return withSecurityHeaders(await handleApi(request, env, url));
       }
       if (!env.ASSETS) return json({ error: "网页静态资源配置缺失，请检查 Worker 的静态资源绑定。" }, 500);
-      const response = await env.ASSETS.fetch(request);
-      return withSecurityHeaders(response);
+      return withSecurityHeaders(await env.ASSETS.fetch(request));
     } catch (error) {
       console.error("请求处理失败", error);
-      const status = Number(error.status) || 500;
-      return withSecurityHeaders(json({ error: error.message || "服务器内部错误，请稍后重试。" }, status));
+      return withSecurityHeaders(json({ error: error.message || "服务器内部错误，请稍后重试。" }, Number(error.status) || 500));
     }
   },
 
