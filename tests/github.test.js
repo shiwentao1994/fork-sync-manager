@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareForkToUpstream, getAuthenticatedGitHubUser, getRepository, listUserRepositories, mergeUpstream } from "../src/github.js";
+import { compareForkToUpstream, getAuthenticatedGitHubUser, getRepository, githubRequest, listUserRepositories, mergeUpstream } from "../src/github.js";
 
 const repo = {
   upstream_owner: "upstream",
@@ -110,4 +110,63 @@ test("GitHub API 错误反馈使用中文，不透传上游英文错误正文", 
         && !error.message.includes("Resource not accessible"),
     );
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("GitHub API 请求设置超时，GET 遇到临时服务错误只重试一次", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let timeoutSignal = false;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    timeoutSignal = init.signal instanceof AbortSignal;
+    if (calls === 1) return new Response("temporary", { status: 503 });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  try {
+    const result = await githubRequest("/user", "token");
+    assert.equal(result.data.ok, true);
+    assert.equal(calls, 2);
+    assert.equal(timeoutSignal, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GitHub 限流和持续 5xx 错误会标记为可由任务队列重试", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({ message: "rate limited" }), {
+      status: 403,
+      headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1790000000" },
+    });
+  };
+  try {
+    await assert.rejects(
+      () => githubRequest("/user", "token"),
+      (error) => error.status === 403 && error.retryable === true && error.retryAfterSeconds >= 0,
+    );
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GitHub 写请求发生网络错误时不会在请求层盲目重放，但会标记可重试", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    throw new Error("network reset");
+  };
+  try {
+    await assert.rejects(
+      () => mergeUpstream("token", repo),
+      (error) => error.retryable === true,
+    );
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
