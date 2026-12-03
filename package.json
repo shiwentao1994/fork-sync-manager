@@ -1,17 +1,33 @@
 {
   "name": "fork-sync-manager",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，运行于 Cloudflare Workers。",
+  "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，支持 Fine-grained PAT 与 Cloudflare 一键部署。",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "npm run db:migrate:remote && wrangler deploy",
     "db:create": "wrangler d1 create fork-sync-manager",
-    "db:migrate:local": "wrangler d1 migrations apply fork-sync-manager --local",
-    "db:migrate:remote": "wrangler d1 migrations apply fork-sync-manager --remote",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "typecheck": "node --check src/index.js && node --check src/github.js && node --check src/notifications.js && node --check src/security.js && node --check public/app.js",
     "test": "node --test"
+  },
+  "cloudflare": {
+    "bindings": {
+      "GITHUB_TOKEN": {
+        "description": "必填加密变量：GitHub Fine-grained PAT。仅授权要跟踪的 Fork 仓库；Repository permissions：Contents Read and write、Metadata Read-only。创建入口：https://github.com/settings/personal-access-tokens/new"
+      },
+      "ADMIN_PASSWORD": {
+        "description": "必填加密变量：管理面板独立密码。建议使用至少 20 位随机字符，不要使用 GitHub 登录密码。"
+      },
+      "SESSION_SECRET": {
+        "description": "必填加密变量：用于签名登录 Cookie 的随机密钥，至少 32 字符，建议 48 位以上随机值。"
+      },
+      "SC3_SENDKEY": {
+        "description": "可选加密变量：Server酱³ SendKey。配置后同步成功、冲突或失败会推送手机通知。"
+      }
+    }
   },
   "devDependencies": {
     "wrangler": "^4.50.0"
