@@ -1,6 +1,7 @@
 import {
   compareForkToUpstream,
   getAuthenticatedGitHubUser,
+  getRepository,
   listUserRepositories,
   mergeUpstream,
 } from "./github.js";
@@ -112,10 +113,38 @@ function routeId(pathname, prefix) {
 }
 
 async function listForks(env) {
-  const repositories = await listUserRepositories(env.GITHUB_TOKEN);
-  return repositories
-    .filter((repo) => repo.fork && repo.parent && repo.owner && repo.owner.login)
-    .map((repo) => ({
+  const visible = await listUserRepositories(env.GITHUB_TOKEN);
+  const candidates = visible.filter((repo) => repo.fork && repo.owner && repo.owner.login);
+  const repositories = [];
+  const unresolved = [];
+
+  for (const listedRepo of candidates) {
+    let repo = listedRepo;
+    // GitHub 的仓库列表在部分响应中不包含 parent；单仓详情接口会返回完整 Fork 上游信息。
+    if (!repo.parent || !repo.parent.full_name) {
+      try {
+        const detail = await getRepository(env.GITHUB_TOKEN, repo.owner.login, repo.name);
+        repo = detail.data || repo;
+      } catch (error) {
+        unresolved.push({
+          full_name: listedRepo.full_name,
+          status: error.status || null,
+          reason: error.message || "读取仓库详情失败",
+        });
+        continue;
+      }
+    }
+
+    if (!repo.parent || !repo.parent.full_name) {
+      unresolved.push({
+        full_name: listedRepo.full_name,
+        status: null,
+        reason: "GitHub 未返回 Fork 的 parent 上游仓库信息",
+      });
+      continue;
+    }
+
+    repositories.push({
       id: repo.id,
       name: repo.name,
       full_name: repo.full_name,
@@ -123,14 +152,25 @@ async function listForks(env) {
       default_branch: repo.default_branch,
       upstream_full_name: repo.parent.full_name,
       upstream_owner: (repo.parent.owner && repo.parent.owner.login) || repo.parent.full_name.split("/")[0],
-      upstream_repo: repo.parent.name,
+      upstream_repo: repo.parent.name || repo.parent.full_name.split("/").pop(),
       upstream_default_branch: repo.parent.default_branch,
       compatible: repo.default_branch === repo.parent.default_branch,
       private: Boolean(repo.private),
       html_url: repo.html_url,
       description: repo.description || "",
-    }))
-    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+    });
+  }
+
+  repositories.sort((a, b) => a.full_name.localeCompare(b.full_name));
+  return {
+    repositories,
+    diagnostics: {
+      visible_repository_count: visible.length,
+      fork_flag_count: candidates.length,
+      resolved_fork_count: repositories.length,
+      unresolved_forks: unresolved,
+    },
+  };
 }
 
 async function getTrackedRepositories(env, session) {
@@ -391,12 +431,15 @@ async function handleApi(request, env, url) {
 
   if (pathname === "/api/github/forks" && method === "GET") {
     const installation = await requireInstallation(env, session);
-    const forks = await listForks(env);
+    const discovered = await listForks(env);
     const tracked = await env.DB.prepare(
       "SELECT github_repo_id FROM tracked_repositories WHERE installation_id = ?",
     ).bind(installation.installation_id).all();
     const trackedIds = new Set((tracked.results || []).map((item) => Number(item.github_repo_id)));
-    return json({ repositories: forks.map((repo) => ({ ...repo, tracked: trackedIds.has(Number(repo.id)) })) });
+    return json({
+      repositories: discovered.repositories.map((repo) => ({ ...repo, tracked: trackedIds.has(Number(repo.id)) })),
+      diagnostics: discovered.diagnostics,
+    });
   }
 
   if (pathname === "/api/repos" && method === "GET") {
@@ -411,8 +454,8 @@ async function handleApi(request, env, url) {
       : [];
     if (!ids.length || ids.length > 200) return json({ error: "请选择 1 到 200 个仓库。" }, 400);
 
-    const forks = await listForks(env);
-    const lookup = new Map(forks.map((repo) => [Number(repo.id), repo]));
+    const discovered = await listForks(env);
+    const lookup = new Map(discovered.repositories.map((repo) => [Number(repo.id), repo]));
     let imported = 0;
     const skipped = [];
     for (const id of ids) {
