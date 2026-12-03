@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatBeijingTime } from "../src/index.js";
-import { beijingDateKey, isAfterDailyEnqueueTime, queueRetryDelaySeconds, SYNC_QUEUE_BATCH_SIZE, MANUAL_SYNC_BATCH_SIZE } from "../src/scheduling.js";
+import {
+  beijingDateKey,
+  isAfterDailyEnqueueTime,
+  queueRetryDelaySeconds,
+  SYNC_MUTATION_DELAY_MS,
+  SYNC_QUEUE_BATCH_SIZE,
+  SYNC_QUEUE_BUSY_RETRY_SECONDS,
+  SYNC_QUEUE_MAX_ATTEMPTS,
+  SYNC_QUEUE_RUN_LEASE_SECONDS,
+  MANUAL_SYNC_BATCH_SIZE,
+} from "../src/scheduling.js";
 
 test("每日 04:00 UTC 定时事件对应北京时间中午 12:00", () => {
   assert.equal(
@@ -26,11 +36,15 @@ test("北京时间日期键和中午入队时刻正确", () => {
   assert.equal(isAfterDailyEnqueueTime(Number.NaN), false);
 });
 
-test("队列批次大小和有限重试退避固定", () => {
-  assert.equal(SYNC_QUEUE_BATCH_SIZE, 4);
+test("队列批次、调度锁和有限重试退避固定", () => {
+  assert.equal(SYNC_QUEUE_BATCH_SIZE, 6);
   assert.equal(MANUAL_SYNC_BATCH_SIZE, 4);
-  assert.equal(queueRetryDelaySeconds(1), 300);
-  assert.equal(queueRetryDelaySeconds(2), 900);
-  assert.equal(queueRetryDelaySeconds(3), 1800);
+  assert.equal(SYNC_QUEUE_RUN_LEASE_SECONDS, 300);
+  assert.equal(SYNC_QUEUE_BUSY_RETRY_SECONDS, 60);
+  assert.equal(SYNC_QUEUE_MAX_ATTEMPTS, 4);
+  assert.equal(SYNC_MUTATION_DELAY_MS, 1000);
+  assert.equal(queueRetryDelaySeconds(1), 60);
+  assert.equal(queueRetryDelaySeconds(2), 180);
+  assert.equal(queueRetryDelaySeconds(3), 600);
   assert.equal(queueRetryDelaySeconds(4), 0);
 });
