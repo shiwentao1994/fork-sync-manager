@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareForkToUpstream, getAuthenticatedGitHubUser, listUserRepositories, mergeUpstream } from "../src/github.js";
+import { compareForkToUpstream, getAuthenticatedGitHubUser, getRepository, listUserRepositories, mergeUpstream } from "../src/github.js";
 
 const repo = {
   upstream_owner: "upstream",
@@ -54,6 +54,26 @@ test("GET /user 验证 PAT，不需要额外用户权限", async () => {
     assert.equal(captured.url, "https://api.github.com/user");
     assert.equal(captured.init.headers.Authorization, "Bearer token");
     assert.equal(user.login, "octocat");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("当 Fork 列表需要补全上游信息时可单独读取仓库详情", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url: String(url), init };
+    return new Response(JSON.stringify({
+      id: 9,
+      full_name: "my-user/project-fork",
+      fork: true,
+      parent: { full_name: "upstream/project", name: "project", default_branch: "main" },
+    }), { status: 200 });
+  };
+  try {
+    const result = await getRepository("fine-grained-token", "my-user", "project-fork");
+    assert.equal(captured.url, "https://api.github.com/repos/my-user/project-fork");
+    assert.equal(captured.init.headers.Authorization, "Bearer fine-grained-token");
+    assert.equal(result.data.parent.full_name, "upstream/project");
   } finally { globalThis.fetch = originalFetch; }
 });
 
