@@ -10,7 +10,7 @@
     "db:create": "wrangler d1 create fork-sync-manager",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
-    "typecheck": "node --check src/index.js && node --check src/github.js && node --check src/notifications.js && node --check src/security.js && node --check public/app.js",
+    "typecheck": "node --check src/index.js && node --check src/github.js && node --check src/notifications.js && node --check src/security.js && node --check src/scheduling.js && node --check public/app.js",
     "test": "node --test"
   },
   "cloudflare": {
@@ -30,6 +30,9 @@
     }
   },
   "devDependencies": {
-    "wrangler": "^4.50.0"
+    "wrangler": "4.50.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }
