@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1000" viewBox="0 0 1400 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Fork Sync Manager 管理面板界面示意图</title>
+  <desc id="desc">模拟数据展示的深色管理界面，包含同步概览、仓库列表、自动同步开关、手机通知和执行记录。</desc>
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111c30"/><stop offset="1" stop-color="#09111f"/>
+    </linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9c8dff"/><stop offset="1" stop-color="#6556dc"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#172640"/><stop offset="1" stop-color="#111d31"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <style>
+      text{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}
+      .muted{fill:#91a2ba}.white{fill:#eaf0fb}.small{font-size:14px}.tiny{font-size:12px}
+      .heading{font-size:25px;font-weight:700}.cardtitle{font-size:17px;font-weight:700}
+      .repo{font-size:16px;font-weight:650}.sub{font-size:13px;fill:#8fa0b8}
+    </style>
+  </defs>
+  <rect width="1400" height="1000" fill="url(#page)"/>
+  <circle cx="160" cy="20" r="340" fill="#6556dc" opacity=".06"/>
+  <rect x="52" y="34" width="1296" height="72" rx="16" fill="#101b2d" stroke="#293a53"/>
+  <rect x="72" y="51" width="39" height="39" rx="12" fill="url(#purple)"/>
+  <text x="91.5" y="78" font-size="23" font-weight="800" fill="#fff" text-anchor="middle">F</text>
+  <text x="124" y="66" class="white" font-size="17" font-weight="700">分叉仓库</text>
+  <text x="124" y="85" class="muted" font-size="10" letter-spacing="2">自动同步管理</text>
+  <circle cx="1128" cy="70" r="5" fill="#43d6a2"/>
+  <text x="1142" y="75" class="muted small">GitHub PAT 已连接</text>
+  <rect x="1265" y="51" width="62" height="37" rx="9" fill="#1b2b44" stroke="#354963"/>
+  <text x="1296" y="75" class="white small" text-anchor="middle">退出</text>
+
+  <text x="76" y="164" fill="#a99dff" font-size="11" font-weight="700" letter-spacing="2">GITHUB FORK SYNC</text>
+  <text x="76" y="202" class="white" font-size="30" font-weight="750">同步管理面板</text>
+  <text x="76" y="230" class="muted" font-size="14">每天北京时间 12:00 统一自动检查，仅处理已开启自动同步的仓库。</text>
+  <rect x="965" y="167" width="175" height="43" rx="10" fill="#1a2a43" stroke="#354a68"/>
+  <text x="1052" y="194" class="white small" text-anchor="middle">从 GitHub 选择仓库</text>
+  <rect x="1152" y="167" width="196" height="43" rx="10" fill="url(#purple)"/>
+  <text x="1250" y="194" fill="#fff" font-size="14" font-weight="700" text-anchor="middle">立即同步全部</text>
+
+  <g filter="url(#shadow)">
+    <rect x="76" y="260" width="294" height="118" rx="16" fill="url(#panel)" stroke="#2b3d58"/>
+    <rect x="386" y="260" width="294" height="118" rx="16" fill="url(#panel)" stroke="#2b3d58"/>
+    <rect x="696" y="260" width="294" height="118" rx="16" fill="url(#panel)" stroke="#2b3d58"/>
+    <rect x="1006" y="260" width="318" height="118" rx="16" fill="url(#panel)" stroke="#2b3d58"/>
+  </g>
+  <text x="100" y="293" class="muted small">已添加仓库</text><text x="100" y="345" class="white" font-size="37" font-weight="750">12</text><text x="100" y="365" fill="#71849f" class="tiny">已纳入管理</text>
+  <text x="410" y="293" class="muted small">自动同步已开启</text><text x="410" y="345" class="white" font-size="37" font-weight="750">08</text><text x="410" y="365" fill="#71849f" class="tiny">每天中午自动检查</text>
+  <text x="720" y="293" class="muted small">同步冲突</text><text x="720" y="345" class="white" font-size="37" font-weight="750">01</text><text x="720" y="365" fill="#71849f" class="tiny">需要人工处理</text>
+  <text x="1030" y="293" class="muted small">同步失败</text><text x="1030" y="345" class="white" font-size="37" font-weight="750">00</text><text x="1030" y="365" fill="#71849f" class="tiny">最近执行结果</text>
+
+  <rect x="76" y="404" width="1248" height="354" rx="17" fill="url(#panel)" stroke="#2b3d58" filter="url(#shadow)"/>
+  <text x="102" y="446" class="white cardtitle">我管理的分叉仓库</text>
+  <text x="102" y="470" class="muted tiny">每个仓库可独立开启或暂停每日自动同步。</text>
+  <rect x="101" y="492" width="1198" height="1" fill="#2c3d56"/>
+  <text x="102" y="526" class="muted tiny">仓库 / 上游</text><text x="720" y="526" class="muted tiny">分支</text><text x="850" y="526" class="muted tiny">状态</text><text x="1045" y="526" class="muted tiny">自动同步</text><text x="1178" y="526" class="muted tiny">操作</text>
+
+  <g>
+    <text x="102" y="565" class="repo white">example/api-fork</text>
+    <text x="102" y="587" class="sub">上游：origin/api</text>
+    <rect x="720" y="548" width="74" height="28" rx="7" fill="#20334e"/><text x="757" y="567" class="muted tiny" text-anchor="middle">main</text>
+    <rect x="850" y="548" width="72" height="28" rx="14" fill="#153e37"/><text x="886" y="567" fill="#55d6a6" class="tiny" text-anchor="middle">已同步</text>
+    <rect x="1050" y="551" width="44" height="23" rx="12" fill="#7567e7"/><circle cx="1082" cy="562.5" r="8" fill="#fff"/>
+    <text x="1172" y="567" class="muted tiny">检查更新</text><text x="1250" y="567" class="muted tiny">同步</text>
+  </g>
+  <rect x="101" y="609" width="1198" height="1" fill="#263750"/>
+  <g>
+    <text x="102" y="647" class="repo white">example/ui-fork</text>
+    <text x="102" y="669" class="sub">上游：origin/ui</text>
+    <rect x="720" y="630" width="74" height="28" rx="7" fill="#20334e"/><text x="757" y="649" class="muted tiny" text-anchor="middle">main</text>
+    <rect x="850" y="630" width="84" height="28" rx="14" fill="#45361d"/><text x="892" y="649" fill="#f0c56e" class="tiny" text-anchor="middle">发现更新</text>
+    <rect x="1050" y="633" width="44" height="23" rx="12" fill="#7567e7"/><circle cx="1082" cy="644.5" r="8" fill="#fff"/>
+    <text x="1172" y="649" class="muted tiny">检查更新</text><text x="1250" y="649" class="muted tiny">同步</text>
+  </g>
+  <rect x="101" y="691" width="1198" height="1" fill="#263750"/>
+  <g>
+    <text x="102" y="729" class="repo white">example/docs-fork</text>
+    <text x="102" y="751" class="sub">上游：origin/docs</text>
+    <rect x="720" y="712" width="74" height="28" rx="7" fill="#20334e"/><text x="757" y="731" class="muted tiny" text-anchor="middle">main</text>
+    <rect x="850" y="712" width="72" height="28" rx="14" fill="#25344a"/><text x="886" y="731" class="muted tiny" text-anchor="middle">已暂停</text>
+    <rect x="1050" y="715" width="44" height="23" rx="12" fill="#34445a"/><circle cx="1062" cy="726.5" r="8" fill="#e1e8f3"/>
+    <text x="1172" y="731" class="muted tiny">检查更新</text><text x="1250" y="731" class="muted tiny">同步</text>
+  </g>
+
+  <rect x="76" y="782" width="608" height="150" rx="16" fill="url(#panel)" stroke="#2b3d58"/>
+  <text x="102" y="819" class="white cardtitle">手机推送通知</text>
+  <rect x="540" y="799" width="113" height="27" rx="13" fill="#153e37"/><text x="596" y="817" fill="#55d6a6" class="tiny" text-anchor="middle">已配置</text>
+  <text x="102" y="856" class="muted small">同步成功、同步冲突和执行失败时，推送至 Server酱³。</text>
+  <text x="102" y="880" class="muted small">推送标签：Fork　·　时间：北京时间</text>
+  <rect x="102" y="895" width="132" height="27" rx="7" fill="#1a2a43" stroke="#354a68"/><text x="168" y="913" class="white tiny" text-anchor="middle">发送测试通知</text>
+
+  <rect x="704" y="782" width="620" height="150" rx="16" fill="url(#panel)" stroke="#2b3d58"/>
+  <text x="730" y="819" class="white cardtitle">同步执行记录</text>
+  <text x="730" y="854" class="muted tiny">2026-12-03 12:00　同步成功　example/api-fork</text>
+  <text x="730" y="882" class="muted tiny">2026-12-02 12:00　发现更新　example/ui-fork</text>
+  <text x="730" y="910" class="muted tiny">2026-12-01 12:00　已暂停　example/docs-fork</text>
+  <rect x="1190" y="795" width="107" height="25" rx="12" fill="#273750"/><text x="1243" y="812" class="muted tiny" text-anchor="middle">模拟数据</text>
+</svg>
