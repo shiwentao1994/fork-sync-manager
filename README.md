@@ -198,7 +198,13 @@ https://你的Worker域名/api/health
 
 **GitHub API 返回 403：** 检查 Fine-grained PAT 是否已批准、是否授权目标 Fork，以及是否有 Contents 写入和 Metadata 只读。组织仓库可能需要组织管理员批准。
 
-**列表为空：** 确认 PAT 的 Resource owner 是 Fork 所属个人账号，并在 Repository access 中选中了那些 Fork。
+**列表为空：** 先看选择仓库窗口顶部的「诊断结果」：
+- `GitHub 当前返回 0 个仓库`：检查 PAT 的 Resource owner 是否为 `shiwentao1994`，并确认 Repository access 已授权目标仓库。
+- `识别到 0 个 Fork`：在 Fine-grained PAT 的 Only select repositories 中勾选你实际 Fork 的项目仓库；只勾选 `fork-sync-manager` 管理器仓库不会有用，因为管理器本身不是 Fork。
+- `识别到 Fork，但可读取上游信息为 0`：检查 Metadata 是否为 Read-only，确认 GitHub 仓库页面仍显示 `forked from ...`；如果详情读取失败，诊断框会列出仓库名称和 HTTP 错误。
+- 修改 PAT 授权范围或重新生成 PAT 后，回 Cloudflare Worker → Settings → Variables and Secrets，将新令牌更新到 Secret `GITHUB_TOKEN` 并 Deploy；退出管理面板后重新登录，再点击「从 GitHub 选择仓库」。
+
+PAT 最小配置：Resource owner 选 Fork 的所有者账号 `shiwentao1994`；Repository access 选 Only select repositories 并勾选要同步的每一个 Fork；Repository permissions 设置 `Metadata: Read-only`、`Contents: Read and write`。
 
 **私有上游无法读取：** 还需要账号有上游读取权限，且 PAT 授权范围包含该私有上游。
 
