@@ -77,7 +77,8 @@ CREATE TABLE scheduler_state (
 
 CREATE TABLE github_write_throttle (
   singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-  next_allowed_at_ms INTEGER NOT NULL DEFAULT 0,
+  lock_until_ms INTEGER NOT NULL DEFAULT 0,
+  lock_token TEXT,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
