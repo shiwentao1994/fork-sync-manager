@@ -23,7 +23,7 @@ test("notification uses the documented JSON POST payload", async () => {
   try {
     const result = await sendServerChanNotification(
       { SC3_SENDKEY: "sctp123tSomeToken" },
-      { title: "同步成功", desp: "**owner/repo** 已同步", tags: "ForkSync|成功", short: "同步完成" },
+      { title: "同步成功", desp: "**owner/repo** 已同步", tags: "Fork", short: "同步完成" },
     );
     assert.equal(result.ok, true);
     assert.equal(captured.url, "https://123.push.ft07.com/send/sctp123tSomeToken.send");
@@ -32,7 +32,7 @@ test("notification uses the documented JSON POST payload", async () => {
     assert.deepEqual(JSON.parse(captured.init.body), {
       title: "同步成功",
       desp: "**owner/repo** 已同步",
-      tags: "ForkSync|成功",
+      tags: "Fork",
       short: "同步完成",
     });
   } finally {
@@ -47,7 +47,8 @@ test("HTTP 200 with nonzero Server酱 code is treated as failure", async () => {
     const result = await sendServerChanNotification({ SC3_SENDKEY: "sctp123tSomeToken" }, { title: "test", desp: "test" });
     assert.equal(result.ok, false);
     assert.equal(result.code, 400);
-    assert.equal(result.message, "invalid sendkey");
+    assert.equal(JSON.parse(captured.init.body).tags, "Fork");
+    assert.equal(result.message, "Server酱³ 返回异常，请检查 SendKey 配置或稍后重试。");
   } finally {
     globalThis.fetch = originalFetch;
   }
