@@ -4,7 +4,7 @@ export const SYNC_QUEUE_LEASE_SECONDS = 180;
 export const SYNC_QUEUE_RUN_LEASE_SECONDS = 300;
 export const SYNC_QUEUE_BUSY_RETRY_SECONDS = 60;
 export const SYNC_QUEUE_MAX_ATTEMPTS = 4;
-export const SYNC_MUTATION_DELAY_MS = 1000;
+export const GITHUB_WRITE_INTERVAL_SECONDS = 1;
 
 export function beijingDateKey(value = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
