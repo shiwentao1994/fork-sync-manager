@@ -1,13 +1,13 @@
 # Fork Sync Manager
 
-基于 **Cloudflare Workers + D1** 的 GitHub Fork 自动同步管理器，提供中文网页控制台。集中管理自己的 Fork 仓库，每天检查上游更新，并在有更新时安全快进同步。
+基于 **Cloudflare Workers + D1** 的 GitHub Fork 自动同步管理器，提供全中文网页控制台。添加自己的 Fork 仓库后，可自动检查上游更新并安全快进同步。
 
 ## 功能介绍
 
 - **Fork 仓库管理：** 从 GitHub 账号中选择并添加有权访问的 Fork 仓库。
-- **每日自动同步：** 每天北京时间 **12:00** 检查开启了「自动同步」的仓库；关闭开关的仓库不会参与自动任务。
+- **每日自动同步：** 每天北京时间 **12:00** 检查开启了「自动同步」的仓库。
 - **手动操作：** 支持只检查上游更新，也支持单仓库或全部仓库立即同步。
-- **安全同步：** 使用 GitHub Merge Upstream 快进合并，不执行 Force Push；遇到无法快进的冲突时记录结果，不覆盖 Fork 独有提交。
+- **安全同步：** 使用 GitHub Merge Upstream 快进合并，不执行 Force Push；遇到冲突时不会覆盖 Fork 独有提交。
 - **执行记录：** 查看仓库同步状态和最近 90 天的操作记录。
 - **手机通知：** 可选接入 Server酱³；成功、冲突和执行失败时推送，统一使用 `Fork` 标签，消息时间为北京时间。
 
@@ -19,22 +19,39 @@
 
 ## 部署教程
 
-项目采用「源码仓库 + 部署仓库」的方式：源码保存在本仓库，Cloudflare Workers Builds 连接你自己的部署仓库（例如 `fork-sync-manager-deploy`）。部署仓库中的 `wrangler.jsonc` 保存该环境的 Worker 名称和 D1 数据库 ID，部署时应保留部署仓库自己的配置文件。
+### 一键部署（推荐）
 
-1. **准备部署仓库。** 将项目源码放入自己的 GitHub 部署仓库。保留部署仓库现有的 `wrangler.jsonc`，并确认其中的 D1 `database_id`、Worker `name` 和 Cron 配置正确。每日北京时间 12:00 对应 Cron：`0 4 * * *`。
-2. **连接 Cloudflare。** 打开 Cloudflare Dashboard → Workers & Pages → Create application → Connect to Git，选择部署仓库及 `main` 分支。Root directory 留空，Build command 留空，Deploy command 填写 `npm run deploy`，然后保存并部署。
-3. **配置 Worker Secrets。** 在 Worker → Settings → Variables and Secrets 中添加：
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shiwentao1994/fork-sync-manager)
 
-   | Secret | 用途 |
-   |---|---|
-   | `GITHUB_TOKEN` | GitHub Fine-grained PAT；对目标 Fork 授予 Metadata Read-only、Contents Read and write |
-   | `ADMIN_PASSWORD` | 管理页面登录密码，至少 10 位 |
-   | `SESSION_SECRET` | 会话签名密钥，至少 32 个字符 |
-   | `SC3_SENDKEY` | 可选；Server酱³ SendKey |
+点击上方 **Deploy to Cloudflare** 按钮，登录 Cloudflare 并按页面提示授权 GitHub。Cloudflare 会将项目复制到你的 GitHub 账号，创建对应的 Workers Builds 项目，并自动创建和绑定所需的 D1 数据库。部署完成后，后续向该项目代码仓库的生产分支提交更新，Cloudflare 会自动构建和部署。
 
-4. **完成初始化。** 部署脚本会先执行 D1 migrations，再部署 Worker。部署完成后打开 Worker 域名，使用 `ADMIN_PASSWORD` 登录，从 GitHub 选择 Fork，并为需要自动更新的仓库开启开关。
+> Deploy to Cloudflare 要求作为部署来源的 GitHub 仓库为公开仓库。本项目主仓库目前为公开仓库，可以直接使用上方按钮。
 
-后续更新源码后，将变更同步到部署仓库；Cloudflare Workers Builds 会根据部署仓库的提交执行构建和部署。源仓库不包含自动同步到部署仓库的 Action，部署仓库的同步工作流可按自己的发布流程单独配置。
+**使用自己的 Fork 部署：** 你也可以先点击 GitHub 页面右上角的 Fork，将项目复制到自己的账号。如果希望 Cloudflare 使用你自己的 Fork 作为来源，请将按钮链接中的仓库地址替换为你的 Fork 地址，按钮图片地址保持不变。例如：
+
+```text
+https://deploy.workers.cloudflare.com/?url=https://github.com/你的用户名/你的Fork仓库名
+```
+
+### 配置必要的密钥
+
+部署过程中，Cloudflare 可能会显示项目所需变量的配置项；也可以在部署完成后，进入 Cloudflare Dashboard → Workers & Pages → 你的 Worker → Settings → Variables and Secrets，添加以下变量，并将类型设置为 **Secret**：
+
+| Secret 名称 | 配置说明 |
+|---|---|
+| `GITHUB_TOKEN` | 必填。GitHub Fine-grained PAT；仅授权需要管理的 Fork 仓库，权限设为 `Metadata: Read-only`、`Contents: Read and write`。 |
+| `ADMIN_PASSWORD` | 必填。管理页面登录密码，至少 10 位。 |
+| `SESSION_SECRET` | 必填。用于签名登录会话的随机密钥，至少 32 个字符。 |
+| `SC3_SENDKEY` | 可选。Server酱³ SendKey；配置后可接收同步通知。 |
+
+Fine-grained PAT 创建入口：[GitHub Personal Access Tokens](https://github.com/settings/personal-access-tokens/new)。
+
+### 完成初始化
+
+1. 等待 Cloudflare 首次构建和部署成功。项目的部署脚本会自动执行 D1 数据库迁移，再发布 Worker，无需手工建表。
+2. 打开 Cloudflare 分配的 Worker 域名，使用 `ADMIN_PASSWORD` 登录。
+3. 点击「从 GitHub 选择仓库」，添加需要管理的 Fork。
+4. 为需要自动更新的仓库开启「自动同步」。开启后每天北京时间 12:00 自动检查并同步上游更新。
 
 ## 技术组成
 
