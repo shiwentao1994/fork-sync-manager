@@ -31,6 +31,32 @@ export function randomToken(bytes = 32) {
   return base64UrlEncode(random);
 }
 
+export function isValidSessionSecret(secret) {
+  return typeof secret === "string" && secret.length >= 32;
+}
+
+/**
+ * 原子递增登录失败次数，避免并发请求基于同一个旧计数覆盖更新。
+ * 此语句使用 SQLite UPSERT，可直接运行于 Cloudflare D1。
+ */
+export async function recordLoginFailure(db, ipHash, now, windowSeconds = 900, maxAttempts = 5, lockSeconds = 900) {
+  await db.prepare(
+    "INSERT INTO login_attempts (ip_hash, attempts, window_started_at, locked_until) VALUES (?, 1, ?, NULL) " +
+    "ON CONFLICT(ip_hash) DO UPDATE SET " +
+    "attempts = CASE WHEN excluded.window_started_at - login_attempts.window_started_at >= ? " +
+    "THEN 1 ELSE login_attempts.attempts + 1 END, " +
+    "window_started_at = CASE WHEN excluded.window_started_at - login_attempts.window_started_at >= ? " +
+    "THEN excluded.window_started_at ELSE login_attempts.window_started_at END, " +
+    "locked_until = CASE WHEN (CASE WHEN excluded.window_started_at - login_attempts.window_started_at >= ? " +
+    "THEN 1 ELSE login_attempts.attempts + 1 END) >= ? " +
+    "THEN excluded.window_started_at + ? ELSE NULL END",
+  ).bind(ipHash, now, windowSeconds, windowSeconds, windowSeconds, maxAttempts, lockSeconds).run();
+
+  return db.prepare(
+    "SELECT attempts, window_started_at, locked_until FROM login_attempts WHERE ip_hash = ?",
+  ).bind(ipHash).first();
+}
+
 export async function createSessionCookie(user, secret, requestUrl, maxAgeSeconds = 60 * 60 * 24 * 14) {
   const payload = base64UrlEncode(JSON.stringify({
     id: user.id,
@@ -74,9 +100,16 @@ export async function readSession(request, secret) {
 }
 
 export function isSameOrigin(request) {
+  const expectedOrigin = new URL(request.url).origin;
   const origin = request.headers.get("Origin");
-  if (!origin) return true;
-  return origin === new URL(request.url).origin;
+  if (origin) return origin === expectedOrigin;
+
+  const referer = request.headers.get("Referer");
+  if (referer) {
+    try { return new URL(referer).origin === expectedOrigin; }
+    catch { return false; }
+  }
+  return request.headers.get("Sec-Fetch-Site") === "same-origin";
 }
 
 export function json(data, status = 200, headers = {}) {
