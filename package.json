@@ -1,6 +1,6 @@
 {
   "name": "fork-sync-manager",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，支持 Fine-grained PAT 与 Cloudflare 一键部署。",
