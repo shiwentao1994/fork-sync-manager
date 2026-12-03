@@ -30,7 +30,7 @@
     }
   },
   "devDependencies": {
-    "wrangler": "4.50.0"
+    "wrangler": "4.170.0"
   },
   "engines": {
     "node": ">=22.12.0"
