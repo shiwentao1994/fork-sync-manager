@@ -27,7 +27,11 @@ function nowSeconds() {
 }
 
 function requiredSecrets(env) {
-  return ["GITHUB_TOKEN", "ADMIN_PASSWORD", "SESSION_SECRET"].filter((key) => !env[key]);
+  const missing = ["GITHUB_TOKEN", "ADMIN_PASSWORD", "SESSION_SECRET"].filter((key) => !env[key]);
+  if (env.ADMIN_PASSWORD && String(env.ADMIN_PASSWORD).length < 10) {
+    missing.push("ADMIN_PASSWORD（至少需要 10 位）");
+  }
+  return missing;
 }
 
 async function currentSession(request, env) {
