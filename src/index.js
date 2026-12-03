@@ -304,6 +304,19 @@ async function syncRepository(env, repo, triggerType) {
   if (!lockToken) return { id: repo.id, status: "skipped", message: "仓库正在同步，跳过本次任务。" };
 
   try {
+    if (triggerType === "cron") {
+      const current = await env.DB.prepare(
+        "SELECT auto_sync FROM tracked_repositories WHERE id = ?",
+      ).bind(repo.id).first();
+      if (!current || Number(current.auto_sync) !== 1) {
+        return {
+          id: repo.id,
+          status: "skipped",
+          completed: true,
+          message: "仓库已暂停自动同步，已取消本次任务。",
+        };
+      }
+    }
     const comparison = await compareForkToUpstream(env.GITHUB_TOKEN, repo);
     const aheadBy = Number(comparison.data && comparison.data.ahead_by || 0);
     const behindBy = Number(comparison.data && comparison.data.behind_by || 0);
