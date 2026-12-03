@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSessionCookie, isSameOrigin, readSession } from "../src/security.js";
+import { createSessionCookie, isSameOrigin, isValidSessionSecret, readSession } from "../src/security.js";
 
 test("session cookie is signed and can be read back", async () => {
   const secret = "a-test-secret-that-is-long-enough-for-hmac";
@@ -26,5 +26,14 @@ test("tampered session cookie is rejected", async () => {
 test("same-origin check allows same origin and rejects cross origin", () => {
   assert.equal(isSameOrigin(new Request("https://example.workers.dev/api", { headers: { Origin: "https://example.workers.dev" } })), true);
   assert.equal(isSameOrigin(new Request("https://example.workers.dev/api", { headers: { Origin: "https://evil.example" } })), false);
-  assert.equal(isSameOrigin(new Request("https://example.workers.dev/api")), true);
+  assert.equal(isSameOrigin(new Request("https://example.workers.dev/api")), false);
+  assert.equal(isSameOrigin(new Request("https://example.workers.dev/api", {
+    headers: { Referer: "https://example.workers.dev/page" },
+  })), true);
+});
+
+test("SESSION_SECRET 必须至少 32 个字符", () => {
+  assert.equal(isValidSessionSecret("short"), false);
+  assert.equal(isValidSessionSecret("x".repeat(31)), false);
+  assert.equal(isValidSessionSecret("x".repeat(32)), true);
 });
