@@ -23,6 +23,31 @@
 - 修复 Fork 发现流程：列表接口未返回 `parent` 时，会自动请求仓库详情补全上游信息；仓库选择窗口会显示 PAT 可见仓库数、Fork 数、上游解析结果及失败原因。
 - 管理员密码最低长度调整为 **10 位**，后端和网页输入限制保持一致。
 
+## 自动同步到 Cloudflare 部署仓库（GitHub Actions）
+
+如果你通过 Deploy to Cloudflare 创建了独立的 `fork-sync-manager-deploy` 仓库，可以让本源仓库的代码更新自动同步过去，并由 Cloudflare Workers Builds 继续部署。
+
+### 一次性配置
+
+1. 确认 `shiwentao1994/fork-sync-manager-deploy` 已存在，且默认分支为 `main`。先完成一次 Cloudflare 部署，让 Cloudflare Workers Builds 连接这个仓库。
+2. 在 GitHub 打开源仓库 `fork-sync-manager` → Settings → Secrets and variables → Actions → New repository secret。
+3. 创建 Secret，名称必须为 `DEPLOY_REPO_TOKEN`，值为一个有权限向目标私有仓库写入内容的 Fine-grained PAT。
+4. 创建 PAT 时，Resource owner 选择目标仓库所有者；Repository access 选择 Only select repositories，并只勾选 `fork-sync-manager-deploy`；Repository permissions 设置 `Contents: Read and write`、`Metadata: Read-only`。
+5. 将 `fork-sync-manager-deploy` 设为 Private。并确认 Cloudflare 的 GitHub App / Workers Builds 集成仍获准访问这个私有仓库；否则 Cloudflare 无法读取后续提交。
+6. 回到源仓库 → Actions，启用 Actions（如 GitHub 要求），手动运行 **Sync to Cloudflare deployment repository** 工作流进行首次验证。
+
+### 后续工作方式
+
+以后只需向源仓库 `main` 分支提交代码。GitHub Actions 会把文件同步到部署仓库的 `main`，产生一个新提交；Cloudflare Workers Builds 监听到该提交后会自动重新构建和部署。也可以在 Actions 页面手动运行工作流。
+
+### 重要保护规则
+
+- 同步时**保留部署仓库自己的 `wrangler.jsonc`**，其中可能包含 Cloudflare 创建 D1 时生成的真实 `database_id`。源仓库里的全零占位 ID 不会覆盖它。
+- 不复制源仓库的 `.github/workflows/`，避免将同步工作流本身传播到部署仓库并形成循环触发。
+- 同步会删除部署仓库中已从源仓库移除的普通项目文件；但会保留 `.git/`、`.github/workflows/` 和 `wrangler.jsonc`。
+- `DEPLOY_REPO_TOKEN` 只保存在源仓库 GitHub Actions Secret 中，不会写入任一仓库文件。不要把 PAT、Cloudflare API Token 或应用 Secret 提交到仓库。
+- 私有仓库可减少源码和配置的公开暴露，但仓库私有并不替代 Secret 管理；不要把任何认证凭据写入 `wrangler.jsonc`。
+
 ## 一、创建 GitHub Fine-grained PAT
 
 创建地址：[GitHub Fine-grained Personal Access Tokens](https://github.com/settings/personal-access-tokens/new)
