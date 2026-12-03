@@ -52,7 +52,7 @@ export async function listUserRepositories(token) {
 export async function compareForkToUpstream(token, repo) {
   // 在上游仓库中比较：base=上游分支，head=Fork 所属者:分支。
   // behind_by 表示 Fork 缺少的上游提交数。
-  const baseHead = repo.upstream_branch + "..." + repo.owner_login + ":" + repo.branch;
+  const baseHead = repo.upstream_owner + ":" + repo.upstream_branch + "..." + repo.owner_login + ":" + repo.branch;
   const path = "/repos/" + encodeURIComponent(repo.upstream_owner) + "/" + encodeURIComponent(repo.upstream_repo) + "/compare/" + encodeURIComponent(baseHead);
   return githubRequest(path, token);
 }
