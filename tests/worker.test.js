@@ -95,3 +95,80 @@ test("Worker API 不接受使用弱 SESSION_SECRET 签名的会话", async () =>
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { user: null, installation: null });
 });
+
+test("Worker 登录接口连续失败 5 次后锁定客户端", async () => {
+  const DB = createD1();
+  const env = {
+    DB,
+    GITHUB_TOKEN: "test-token",
+    ADMIN_PASSWORD: "correct-password",
+    SESSION_SECRET: "s".repeat(48),
+  };
+  const makeRequest = () => new Request("https://example.workers.dev/auth/login", {
+    method: "POST",
+    headers: {
+      Origin: "https://example.workers.dev",
+      "Content-Type": "application/json",
+      "CF-Connecting-IP": "198.51.100.20",
+    },
+    body: JSON.stringify({ password: "incorrect-password" }),
+  });
+
+  try {
+    for (let i = 0; i < 4; i++) {
+      const response = await worker.fetch(makeRequest(), env);
+      assert.equal(response.status, 401);
+    }
+    const fifth = await worker.fetch(makeRequest(), env);
+    assert.equal(fifth.status, 429);
+    const sixth = await worker.fetch(makeRequest(), env);
+    assert.equal(sixth.status, 429);
+    assert.equal(DB.sqlite.prepare("SELECT attempts FROM login_attempts").get().attempts, 5);
+  } finally {
+    DB.sqlite.close();
+  }
+});
+
+test("Worker 登录接口串行化同一 IP 的并发密码验证", async () => {
+  const DB = createD1();
+  const env = {
+    DB,
+    GITHUB_TOKEN: "test-token",
+    ADMIN_PASSWORD: "correct-password",
+    SESSION_SECRET: "s".repeat(48),
+  };
+  let signalStarted;
+  let releaseGitHub;
+  const started = new Promise((resolve) => { signalStarted = resolve; });
+  const waiting = new Promise((resolve) => { releaseGitHub = resolve; });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    signalStarted();
+    await waiting;
+    return new Response(JSON.stringify({ id: 202, login: "queue-test", avatar_url: null }), { status: 200 });
+  };
+  const makeRequest = () => new Request("https://example.workers.dev/auth/login", {
+    method: "POST",
+    headers: {
+      Origin: "https://example.workers.dev",
+      "Content-Type": "application/json",
+      "CF-Connecting-IP": "198.51.100.21",
+    },
+    body: JSON.stringify({ password: "correct-password" }),
+  });
+
+  try {
+    const firstPromise = worker.fetch(makeRequest(), env);
+    await started;
+    const second = await worker.fetch(makeRequest(), env);
+    assert.equal(second.status, 409);
+    releaseGitHub();
+    const first = await firstPromise;
+    assert.equal(first.status, 200);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM login_attempt_locks").get().count, 0);
+  } finally {
+    releaseGitHub();
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
