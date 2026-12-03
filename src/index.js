@@ -45,7 +45,8 @@ function sleep(milliseconds) {
 }
 
 async function waitForGitHubWriteSlot(env) {
-  const now = nowSeconds();
+  const now = Date.now();
+  const intervalMs = GITHUB_WRITE_INTERVAL_SECONDS * 1000;
   await env.DB.prepare(
     "INSERT OR IGNORE INTO scheduler_locks (lock_name) VALUES ('github_write')",
   ).run();
@@ -54,15 +55,15 @@ async function waitForGitHubWriteSlot(env) {
     "WHEN locked_until IS NULL OR locked_until < ? THEN ? ELSE locked_until + ? END, " +
     "updated_at = ? WHERE lock_name = 'github_write' RETURNING locked_until",
   ).bind(
+    now - intervalMs,
     now,
-    now,
-    GITHUB_WRITE_INTERVAL_SECONDS,
+    intervalMs,
     new Date().toISOString(),
   ).first();
   if (!slot || !Number.isFinite(Number(slot.locked_until))) {
     throw new Error("无法预留 GitHub 写入时隙，请稍后重试。");
   }
-  const waitMs = Math.max(0, (Number(slot.locked_until) - nowSeconds()) * 1000);
+  const waitMs = Math.max(0, Number(slot.locked_until) - Date.now());
   if (waitMs > 0) await sleep(waitMs);
 }
 
