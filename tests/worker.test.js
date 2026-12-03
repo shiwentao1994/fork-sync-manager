@@ -234,7 +234,8 @@ test("北京时间中午之后开启自动同步会立即加入当天队列", as
     const job = DB.sqlite.prepare(
       "SELECT schedule_date, status FROM sync_queue WHERE repository_id = ?",
     ).get(repoId);
-    assert.deepEqual(job, { schedule_date: "2026-12-03", status: "pending" });
+    assert.equal(job.schedule_date, "2026-12-03");
+    assert.equal(job.status, "pending");
   } finally {
     globalThis.Date = OriginalDate;
     DB.sqlite.close();
