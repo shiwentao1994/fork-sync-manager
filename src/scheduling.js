@@ -1,8 +1,10 @@
-export const SYNC_QUEUE_BATCH_SIZE = 4;
+export const SYNC_QUEUE_BATCH_SIZE = 6;
 export const MANUAL_SYNC_BATCH_SIZE = 4;
 export const SYNC_QUEUE_LEASE_SECONDS = 180;
-export const SYNC_QUEUE_BUSY_RETRY_SECONDS = 300;
+export const SYNC_QUEUE_RUN_LEASE_SECONDS = 300;
+export const SYNC_QUEUE_BUSY_RETRY_SECONDS = 60;
 export const SYNC_QUEUE_MAX_ATTEMPTS = 4;
+export const SYNC_MUTATION_DELAY_MS = 1000;
 
 export function beijingDateKey(value = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -23,7 +25,7 @@ export function isDailyEnqueueTime(scheduledTime) {
 }
 
 export function queueRetryDelaySeconds(attempts) {
-  const delays = [300, 900, 1800];
+  const delays = [60, 180, 600];
   const index = Math.floor(Number(attempts)) - 1;
   return index >= 0 && index < delays.length ? delays[index] : 0;
 }
