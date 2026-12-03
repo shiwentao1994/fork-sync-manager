@@ -26,3 +26,18 @@ export function queueRetryDelaySeconds(attempts) {
   const index = Math.floor(Number(attempts)) - 1;
   return index >= 0 && index < delays.length ? delays[index] : 0;
 }
+
+export function isAfterDailyEnqueueTime(scheduledTime) {
+  const date = new Date(scheduledTime);
+  if (!Number.isFinite(date.getTime())) return false;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const hour = Number(fields.hour);
+  const minute = Number(fields.minute);
+  return hour > 12 || (hour === 12 && minute >= 0);
+}
