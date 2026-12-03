@@ -1,0 +1,19 @@
+{
+  "name": "fork-sync-manager",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "全中文界面的 GitHub 分叉仓库自动同步管理面板，运行于 Cloudflare Workers。",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create fork-sync-manager",
+    "db:migrate:local": "wrangler d1 migrations apply fork-sync-manager --local",
+    "db:migrate:remote": "wrangler d1 migrations apply fork-sync-manager --remote",
+    "typecheck": "node --check src/index.js && node --check src/github.js && node --check src/notifications.js && node --check src/security.js && node --check public/app.js",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "^4.50.0"
+  }
+}

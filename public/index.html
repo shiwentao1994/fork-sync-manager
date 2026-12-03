@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="运行于 Cloudflare Workers 的 GitHub 分叉仓库自动同步管理面板，全中文界面。">
+  <title>分叉仓库自动同步管理器</title>
+  <link rel="preconnect" href="https://avatars.githubusercontent.com">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="分叉仓库自动同步管理器首页">
+        <span class="brand-mark">F</span>
+        <span><strong>分叉仓库</strong><small>自动同步管理</small></span>
+      </a>
+      <div class="topbar-right">
+        <span id="connection-status" class="connection"><i></i> 尚未连接</span>
+        <div id="user-area" class="user-area" hidden>
+          <img id="user-avatar" class="avatar" alt="GitHub 用户头像">
+          <span id="user-login"></span>
+          <button id="logout-button" class="button button-ghost button-small">退出登录</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section id="notice" class="notice" hidden role="status"></section>
+
+      <section id="login-view" class="login-view" hidden>
+        <div class="login-copy">
+          <div class="eyebrow">无服务器运行 · GitHub 自动化</div>
+          <h1>让你的分叉仓库<br><span>始终跟上游保持同步。</span></h1>
+          <p>连接 GitHub，选择需要管理的分叉仓库。由 Cloudflare Workers 每小时检查一次，并按照每个仓库单独设置的频率，调用 GitHub 接口直接快进同步。</p>
+          <a class="button button-primary button-large" href="/auth/login">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.06c-3.1.67-3.76-1.32-3.76-1.32-.5-1.29-1.23-1.63-1.23-1.63-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1 1.9.73 2.32 1.63.18-.73.68-1.38 1.35-1.75-2.48-.28-5.08-1.24-5.08-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.95 0 0 .94-.3 3.06 1.15a10.6 10.6 0 0 1 5.57 0c2.12-1.45 3.05-1.15 3.05-1.15.61 1.53.23 2.67.12 2.95.72.78 1.15 1.78 1.15 3 0 4.29-2.6 5.23-5.1 5.51.4.35.76 1.02.76 2.05V22c0 .29.2.63.77.52A11.1 11.1 0 0 0 12 .9Z"/></svg>
+            使用 GitHub 账号登录
+          </a>
+          <div class="login-footnote"><span class="dot-green"></span> 仓库授权和短期同步令牌由 GitHub 应用安全管理</div>
+        </div>
+        <div class="login-preview card">
+          <div class="preview-head"><span>同步概览示意</span><span class="live-pill">示意数据</span></div>
+          <div class="preview-stats">
+            <div><strong>12</strong><small>已开启自动同步</small></div>
+            <div><strong>03</strong><small>检测到待更新</small></div>
+            <div><strong>99.2%</strong><small>历史成功率</small></div>
+          </div>
+          <div class="preview-row"><span class="repo-icon">仓</span><span><b>example/project</b><small>上游：owner/project</small></span><em class="status-ok">已同步</em></div>
+          <div class="preview-row"><span class="repo-icon">仓</span><span><b>example/another</b><small>检测到 4 个新提交</small></span><em class="status-wait">待同步</em></div>
+          <div class="preview-row"><span class="repo-icon">仓</span><span><b>example/tool</b><small>上次检查：约 1 小时前</small></span><em class="status-ok">已同步</em></div>
+          <p class="preview-note">登录后会显示你自己的仓库和真实执行记录。此处为界面示意。</p>
+        </div>
+      </section>
+
+      <section id="install-view" class="install-view" hidden>
+        <div class="install-card card">
+          <div class="install-icon">↗</div>
+          <div class="eyebrow">首次授权设置</div>
+          <h1>安装 GitHub 应用</h1>
+          <p>先将本应用安装到你的 GitHub 个人账号，并选择允许它管理的仓库。只需要授予仓库元数据读取和代码内容读取、写入权限。</p>
+          <a id="install-link" class="button button-primary" href="/auth/install">安装 GitHub 应用</a>
+          <div class="install-note">安装完成后 GitHub 会自动带你返回此页面。目前版本支持个人账号安装，暂不支持组织账号。</div>
+        </div>
+      </section>
+
+      <section id="dashboard-view" hidden>
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">GITHUB 分叉仓库自动同步</div>
+            <h1>同步管理面板</h1>
+            <p>选择要跟踪的仓库。调度器每小时运行一次，每个仓库可以单独设置检查频率。</p>
+          </div>
+          <div class="heading-actions">
+            <a id="manage-installation-link" class="button button-secondary" href="https://github.com/settings/installations" target="_blank" rel="noreferrer">管理 GitHub 授权</a>
+            <button id="refresh-button" class="button button-secondary">↻ 刷新</button>
+            <button id="sync-all-button" class="button button-primary">立即同步全部</button>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <article class="stat-card card"><div class="stat-label">已添加仓库</div><div id="stat-total" class="stat-value">—</div><div class="stat-foot">已纳入管理</div></article>
+          <article class="stat-card card"><div class="stat-label">自动同步已开启</div><div id="stat-enabled" class="stat-value">—</div><div class="stat-foot">定时检查已启用</div></article>
+          <article class="stat-card card"><div class="stat-label">同步冲突</div><div id="stat-conflicts" class="stat-value">—</div><div class="stat-foot">需要人工检查</div></article>
+          <article class="stat-card card"><div class="stat-label">同步失败</div><div id="stat-errors" class="stat-value">—</div><div class="stat-foot">最近一次执行失败</div></article>
+        </div>
+
+        <section class="section-card card">
+          <div class="section-heading">
+            <div><h2>我管理的分叉仓库</h2><p>默认同步仓库的默认分支。每个仓库可独立开启、暂停自动同步并设置检查间隔。</p></div>
+            <button id="browse-forks-button" class="button button-secondary">＋ 从 GitHub 选择仓库</button>
+          </div>
+          <div id="repo-list" class="repo-list"><div class="empty-state">正在加载仓库…</div></div>
+        </section>
+
+        <section id="picker-card" class="section-card card" hidden>
+          <div class="section-heading">
+            <div><h2>选择要管理的分叉仓库</h2><p>这里只显示当前 GitHub 应用已获授权、且仍保留上游关系的仓库。</p></div>
+            <button id="close-picker-button" class="button button-ghost">收起</button>
+          </div>
+          <div id="fork-list" class="fork-list"><div class="empty-state">正在读取 GitHub 仓库…</div></div>
+          <div class="picker-footer"><span id="selected-count">已选择 0 个仓库</span><button id="import-selected-button" class="button button-primary" disabled>添加所选仓库</button></div>
+        </section>
+
+        <section class="section-card card notification-card">
+          <div class="section-heading">
+            <div><h2>手机推送通知</h2><p>同步成功、同步冲突和执行失败时，通过 Server酱³ 推送到手机应用。</p></div>
+            <span id="notification-status" class="badge muted">正在检查配置…</span>
+          </div>
+          <div class="notification-content">
+            <p id="notification-description" class="notification-description">请先在 Cloudflare Worker 中配置 SC3_SENDKEY。密钥只保存在 Worker 加密变量中，不会发送到浏览器。</p>
+            <button id="notification-test-button" class="button button-secondary" disabled>发送测试通知</button>
+          </div>
+          <div class="notification-footnote">「上游没有更新」和「任务正在执行、因此跳过」不会推送，避免无意义通知。同步冲突会按失败通知。</div>
+        </section>
+
+        <section class="section-card card">
+          <div class="section-heading">
+            <div><h2>同步执行记录</h2><p>保留最近 90 天的同步结果。</p></div>
+            <button id="logs-refresh-button" class="button button-ghost">刷新记录</button>
+          </div>
+          <div id="log-list" class="log-list"><div class="empty-state">正在加载执行记录…</div></div>
+        </section>
+        <footer class="page-footer"><span>分叉仓库自动同步管理器 · Cloudflare Workers + D1</span><span>总调度：每小时整点运行；单仓间隔：1、6、12 或 24 小时</span></footer>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+</body>
+</html>

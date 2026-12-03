@@ -1,0 +1,96 @@
+const SESSION_COOKIE = "forksync_session";
+
+function base64UrlEncode(value) {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlDecode(value) {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+async function hmac(value, secret) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  return base64UrlEncode(new Uint8Array(signature));
+}
+
+export function randomToken(bytes = 32) {
+  const random = crypto.getRandomValues(new Uint8Array(bytes));
+  return base64UrlEncode(random);
+}
+
+export async function createSessionCookie(user, secret, requestUrl, maxAgeSeconds = 60 * 60 * 24 * 14) {
+  const payload = base64UrlEncode(JSON.stringify({
+    id: user.id,
+    login: user.login,
+    exp: Math.floor(Date.now() / 1000) + maxAgeSeconds,
+  }));
+  const signature = await hmac(payload, secret);
+  const secure = new URL(requestUrl).protocol === "https:" ? "; Secure" : "";
+  return `${SESSION_COOKIE}=${payload}.${signature}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
+}
+
+export async function clearSessionCookie(requestUrl) {
+  const secure = new URL(requestUrl).protocol === "https:" ? "; Secure" : "";
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+export async function readSession(request, secret) {
+  if (!secret) throw new Error("尚未配置 SESSION_SECRET，请检查 Cloudflare Worker 的加密变量。");
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const cookie = cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (!cookie) return null;
+  const value = cookie.slice(SESSION_COOKIE.length + 1);
+  const separator = value.lastIndexOf(".");
+  if (separator < 1) return null;
+  const payload = value.slice(0, separator);
+  const signature = value.slice(separator + 1);
+  const expected = await hmac(payload, secret);
+  if (signature.length !== expected.length) return null;
+  const a = new TextEncoder().encode(signature);
+  const b = new TextEncoder().encode(expected);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  if (diff !== 0) return null;
+  try {
+    const parsed = JSON.parse(base64UrlDecode(payload));
+    if (!parsed.id || !parsed.login || parsed.exp <= Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function isSameOrigin(request) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true;
+  return origin === new URL(request.url).origin;
+}
+
+export function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
+  });
+}
+
+export function redirect(url, status = 302, headers = {}) {
+  return new Response(null, { status, headers: { Location: url, ...headers } });
+}
