@@ -27,7 +27,7 @@ test("北京时间日期键和中午入队时刻正确", () => {
 });
 
 test("队列批次大小和有限重试退避固定", () => {
-  assert.equal(SYNC_QUEUE_BATCH_SIZE, 8);
+  assert.equal(SYNC_QUEUE_BATCH_SIZE, 4);
   assert.equal(MANUAL_SYNC_BATCH_SIZE, 4);
   assert.equal(queueRetryDelaySeconds(1), 300);
   assert.equal(queueRetryDelaySeconds(2), 900);
