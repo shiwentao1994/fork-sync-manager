@@ -1,24 +1,49 @@
 const API = "https://api.github.com";
 const API_VERSION = "2026-03-10";
+const USER_AGENT = "Fork-Sync-Manager/0.5.0";
+const REQUEST_TIMEOUT_MS = 12_000;
+const RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
 
 export async function githubRequest(path, token, options = {}) {
   if (!token) throw new Error("尚未配置 GitHub Fine-grained PAT（GITHUB_TOKEN）。");
   let response;
-  try {
-    response = await fetch(API + path, {
-      method: options.method || "GET",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: "Bearer " + token,
-        "X-GitHub-Api-Version": API_VERSION,
-        "User-Agent": "Fork-Sync-Manager/0.4.4",
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        ...(options.headers || {}),
-      },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    });
-  } catch {
-    throw new Error("无法连接 GitHub API，请检查网络连接或稍后重试。");
+  const method = options.method || "GET";
+  const requestInit = {
+    method,
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: "Bearer " + token,
+      "X-GitHub-Api-Version": API_VERSION,
+      "User-Agent": USER_AGENT,
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {}),
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  };
+
+  // 只对幂等 GET 做一次短暂重试；写操作交由持久化队列在确认失败后退避重试。
+  for (let attempt = 0; attempt < (method === "GET" ? 2 : 1); attempt++) {
+    try {
+      response = await fetch(API + path, {
+        ...requestInit,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (attempt === 0 && method === "GET" && RETRYABLE_STATUSES.has(response.status)) {
+        await response.body?.cancel();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      break;
+    } catch (cause) {
+      if (attempt === 0 && method === "GET") {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      const error = new Error("无法连接 GitHub API，请检查网络连接或稍后重试。");
+      error.retryable = true;
+      error.cause = cause;
+      throw error;
+    }
   }
   const raw = await response.text();
   let data = null;
@@ -38,6 +63,16 @@ export async function githubRequest(path, token, options = {}) {
     error.status = response.status;
     error.data = data;
     error.headers = response.headers;
+    const rateLimited = response.status === 429
+      || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
+    error.retryable = rateLimited || RETRYABLE_STATUSES.has(response.status);
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const resetAt = Number(response.headers.get("x-ratelimit-reset"));
+    const resetDelay = Number.isFinite(resetAt) && resetAt > 0
+      ? Math.max(0, resetAt - Math.floor(Date.now() / 1000))
+      : 0;
+    error.retryAfterSeconds = Math.min(6 * 60 * 60,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : resetDelay);
     throw error;
   }
   return { status: response.status, data, headers: response.headers };
