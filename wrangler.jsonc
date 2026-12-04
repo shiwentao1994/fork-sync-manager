@@ -6,7 +6,10 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/auth/*"],
+    "run_worker_first": [
+      "/api/*",
+      "/auth/*"
+    ],
     "not_found_handling": "single-page-application"
   },
   "d1_databases": [
@@ -28,10 +31,15 @@
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["ForkSyncScheduler"]
+      "new_sqlite_classes": [
+        "ForkSyncScheduler"
+      ]
     }
   ],
   "observability": {
     "enabled": true
+  },
+  "triggers": {
+    "crons": []
   }
 }
