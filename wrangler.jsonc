@@ -17,9 +17,20 @@
       "migrations_dir": "./migrations"
     }
   ],
-  "triggers": {
-    "crons": ["* * * * *"]
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SCHEDULER",
+        "class_name": "ForkSyncScheduler"
+      }
+    ]
   },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ForkSyncScheduler"]
+    }
+  ],
   "observability": {
     "enabled": true
   }

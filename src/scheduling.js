@@ -38,3 +38,13 @@ export function isAfterDailyEnqueueTime(scheduledTime) {
   const minute = Number(fields.minute);
   return hour > 12 || (hour === 12 && minute >= 0);
 }
+
+
+export function nextBeijingNoonTimestamp(value = Date.now()) {
+  const timestamp = value instanceof Date ? value.getTime() : Number(value);
+  if (!Number.isFinite(timestamp)) {
+    throw new TypeError("计算下次北京时间中午时需要有效的时间戳。");
+  }
+  const todayNoon = Date.parse(beijingDateKey(timestamp) + "T04:00:00.000Z");
+  return todayNoon > timestamp ? todayNoon : todayNoon + 24 * 60 * 60 * 1000;
+}
