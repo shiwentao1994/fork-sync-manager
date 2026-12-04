@@ -20,6 +20,7 @@ import {
 import {
   beijingDateKey,
   isAfterDailyEnqueueTime,
+  nextBeijingNoonTimestamp,
   MANUAL_SYNC_BATCH_SIZE,
   queueRetryDelaySeconds,
   GITHUB_WRITE_INTERVAL_SECONDS,
@@ -642,6 +643,96 @@ async function processScheduledTasks(controller, env) {
   await processSyncQueue(env, scheduleDate);
 }
 
+
+
+async function getNextQueueWakeTime(env, nowMs = Date.now()) {
+  const queue = await env.DB.prepare(
+    "SELECT MIN(CASE WHEN status = 'pending' THEN available_at ELSE lease_until END) AS next_at " +
+    "FROM sync_queue WHERE status = 'pending' OR (status = 'processing' AND lease_until IS NOT NULL)",
+  ).first();
+  const nextAtSeconds = Number(queue?.next_at);
+  if (!Number.isFinite(nextAtSeconds) || nextAtSeconds <= 0) return null;
+
+  let nextAtMs = nextAtSeconds * 1000;
+  const schedulerLock = await env.DB.prepare(
+    "SELECT locked_until FROM scheduler_locks WHERE lock_name = 'sync_queue'",
+  ).first();
+  const lockedUntilMs = Number(schedulerLock?.locked_until) * 1000;
+  if (Number.isFinite(lockedUntilMs) && lockedUntilMs > nowMs) {
+    nextAtMs = Math.max(nextAtMs, lockedUntilMs);
+  }
+
+  // If there is still due work after this batch, avoid a tight loop and continue in one minute.
+  return nextAtMs <= nowMs ? nowMs + 60 * 1000 : Math.max(nowMs + 1000, nextAtMs);
+}
+
+async function getNextSchedulerAlarmTime(env, nowMs = Date.now()) {
+  const dailyAt = nextBeijingNoonTimestamp(nowMs);
+  const queueAt = await getNextQueueWakeTime(env, nowMs);
+  return Math.min(dailyAt, queueAt ?? dailyAt);
+}
+
+async function ensureBackgroundScheduler(env) {
+  if (!env.SCHEDULER) return;
+  const id = env.SCHEDULER.idFromName("global-fork-sync-scheduler");
+  await env.SCHEDULER.get(id).ensureScheduled();
+}
+
+async function wakeBackgroundScheduler(env) {
+  if (!env.SCHEDULER) return;
+  const id = env.SCHEDULER.idFromName("global-fork-sync-scheduler");
+  await env.SCHEDULER.get(id).wake();
+}
+
+/**
+ * A single, durable scheduler for the application. The alarm is normally set
+ * for the next Beijing noon, and is moved forward whenever work is queued.
+ * Queue retries and batches are scheduled from their actual due times rather
+ * than polling every minute.
+ */
+export class ForkSyncScheduler {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async ensureScheduled() {
+    const currentAlarm = await this.ctx.storage.getAlarm();
+    if (currentAlarm !== null) return { scheduled: true, scheduledAt: currentAlarm };
+
+    const now = Date.now();
+    const initialAlarm = isAfterDailyEnqueueTime(now)
+      ? now + 1000
+      : await getNextSchedulerAlarmTime(this.env, now);
+    await this.ctx.storage.setAlarm(initialAlarm);
+    return { scheduled: true, scheduledAt: initialAlarm };
+  }
+
+  async wake() {
+    const wakeAt = Date.now() + 1000;
+    const currentAlarm = await this.ctx.storage.getAlarm();
+    if (currentAlarm === null || currentAlarm > wakeAt) {
+      await this.ctx.storage.setAlarm(wakeAt);
+    }
+    return { scheduled: true, scheduledAt: Math.min(currentAlarm ?? wakeAt, wakeAt) };
+  }
+
+  async alarm(alarmInfo) {
+    try {
+      await processScheduledTasks({ scheduledTime: Date.now() }, this.env);
+      const nextAlarm = await getNextSchedulerAlarmTime(this.env, Date.now());
+      await this.ctx.storage.setAlarm(nextAlarm);
+    } catch (error) {
+      console.error("Durable Object 自动同步调度失败", {
+        retryCount: Number(alarmInfo?.retryCount) || 0,
+        message: error?.message || "未知错误",
+      });
+      // Let the exception escape so Cloudflare Alarm can retry this invocation.
+      throw error;
+    }
+  }
+}
+
 async function handleAuth(request, env) {
   const pathname = new URL(request.url).pathname;
   if (pathname === "/auth/login" && request.method === "POST") {
@@ -738,6 +829,11 @@ async function handleApi(request, env, url) {
 
   if (pathname === "/api/me" && method === "GET") {
     if (!session) return json({ user: null, installation: null });
+    try {
+      await ensureBackgroundScheduler(env);
+    } catch (error) {
+      console.error("自动同步调度器初始化失败", { message: error.message || "未知错误" });
+    }
     const user = await env.DB.prepare(
       "SELECT github_user_id AS id, login, avatar_url FROM users WHERE github_user_id = ?",
     ).bind(session.id).first();
@@ -858,6 +954,11 @@ async function handleApi(request, env, url) {
         "SELECT id, ?, 'pending', 0, ? FROM tracked_repositories " +
         "WHERE id = ? AND installation_id = ? AND auto_sync = 1",
       ).bind(beijingDateKey(), nowSeconds(), repo.id, PAT_INSTALLATION_ID).run();
+      try {
+        await wakeBackgroundScheduler(env);
+      } catch (error) {
+        console.error("自动同步队列唤醒失败", { message: error.message || "未知错误" });
+      }
     }
     return json({ ok: true });
   }
