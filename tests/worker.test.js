@@ -500,3 +500,42 @@ test("Durable Object wake 会把较晚的每日闹钟提前到队列唤醒时间
     DB.sqlite.close();
   }
 });
+
+
+test("Durable Object 处理队列时保留并发请求提前设置的闹钟", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T03:30:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const DB = createD1();
+  const ctx = createAlarmContext();
+  const requestedAlarm = fixedNow + 5000;
+  ctx.storage.alarm = requestedAlarm;
+  const scheduler = new ForkSyncScheduler(ctx, { DB });
+  try {
+    await scheduler.alarm();
+    assert.equal(ctx.storage.alarm, requestedAlarm);
+  } finally {
+    globalThis.Date = OriginalDate;
+    DB.sqlite.close();
+  }
+});
+
+test("Durable Object 处理队列异常时会安排一分钟后重试", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T03:30:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const ctx = createAlarmContext();
+  const scheduler = new ForkSyncScheduler(ctx, { DB: null });
+  try {
+    await scheduler.alarm({ retryCount: 6 });
+    assert.equal(ctx.storage.alarm, fixedNow + 60 * 1000);
+  } finally {
+    globalThis.Date = OriginalDate;
+  }
+});
