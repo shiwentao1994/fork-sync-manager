@@ -429,6 +429,8 @@ test("Durable Object 中午之后首次初始化会尽快执行当天入队，�
   try {
     await scheduler.ensureScheduled();
     assert.equal(ctx.storage.alarm, fixedNow + 1000);
+    // Cloudflare consumes the fired alarm before invoking alarm().
+    ctx.storage.alarm = null;
     await scheduler.alarm();
     assert.equal(
       DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = 'daily_enqueue_date'").get().state_value,
