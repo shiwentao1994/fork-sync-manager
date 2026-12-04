@@ -4,6 +4,7 @@ import { formatBeijingTime } from "../src/index.js";
 import {
   beijingDateKey,
   isAfterDailyEnqueueTime,
+  nextBeijingNoonTimestamp,
   queueRetryDelaySeconds,
   GITHUB_WRITE_INTERVAL_SECONDS,
   GITHUB_WRITE_LOCK_LEASE_SECONDS,
@@ -49,4 +50,20 @@ test("队列批次、调度锁和有限重试退避固定", () => {
   assert.equal(queueRetryDelaySeconds(2), 180);
   assert.equal(queueRetryDelaySeconds(3), 600);
   assert.equal(queueRetryDelaySeconds(4), 0);
+});
+
+
+test("次日北京时间中午时间戳会正确处理当天尚未到中午与已过中午两种情况", () => {
+  assert.equal(
+    nextBeijingNoonTimestamp(Date.parse("2026-12-03T03:59:00.000Z")),
+    Date.parse("2026-12-03T04:00:00.000Z"),
+  );
+  assert.equal(
+    nextBeijingNoonTimestamp(Date.parse("2026-12-03T04:00:00.000Z")),
+    Date.parse("2026-12-04T04:00:00.000Z"),
+  );
+  assert.equal(
+    nextBeijingNoonTimestamp(Date.parse("2026-12-03T16:00:00.000Z")),
+    Date.parse("2026-12-04T04:00:00.000Z"),
+  );
 });
