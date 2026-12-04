@@ -721,14 +721,27 @@ export class ForkSyncScheduler {
     try {
       await processScheduledTasks({ scheduledTime: Date.now() }, this.env);
       const nextAlarm = await getNextSchedulerAlarmTime(this.env, Date.now());
-      await this.ctx.storage.setAlarm(nextAlarm);
+
+      // A repository can be enabled while this alarm is processing. Its API
+      // request may already have moved the alarm earlier; never overwrite it.
+      const requestedAlarm = await this.ctx.storage.getAlarm();
+      if (requestedAlarm === null || requestedAlarm > nextAlarm) {
+        await this.ctx.storage.setAlarm(nextAlarm);
+      }
     } catch (error) {
       console.error("Durable Object 自动同步调度失败", {
         retryCount: Number(alarmInfo?.retryCount) || 0,
         message: error?.message || "未知错误",
       });
-      // Let the exception escape so Cloudflare Alarm can retry this invocation.
-      throw error;
+
+      // Alarms are retried automatically for a limited number of attempts.
+      // Schedule our own retry as well so a prolonged D1/GitHub outage does
+      // not leave automatic sync dormant until tomorrow's daily alarm.
+      const retryAt = Date.now() + 60 * 1000;
+      const requestedAlarm = await this.ctx.storage.getAlarm();
+      if (requestedAlarm === null || requestedAlarm > retryAt) {
+        await this.ctx.storage.setAlarm(retryAt);
+      }
     }
   }
 }
