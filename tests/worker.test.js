@@ -2,10 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker from "../src/index.js";
+import worker, { ForkSyncScheduler } from "../src/index.js";
 import { createSessionCookie } from "../src/security.js";
 
 const migrationFiles = ["0001_initial_schema.sql"];
+
+function createAlarmContext() {
+  const storage = {
+    alarm: null,
+    async getAlarm() { return this.alarm; },
+    async setAlarm(timestamp) { this.alarm = timestamp instanceof Date ? timestamp.getTime() : Number(timestamp); },
+  };
+  return { storage };
+}
 
 function createD1() {
   const sqlite = new DatabaseSync(":memory:");
@@ -380,6 +389,114 @@ test("Worker 登录接口串行化同一 IP 的并发密码验证", async () => 
   } finally {
     releaseGitHub();
     globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+
+test("Durable Object 首次初始化会设置下一个北京时间中午闹钟，并且不会覆盖已有闹钟", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T03:30:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const DB = createD1();
+  const ctx = createAlarmContext();
+  const scheduler = new ForkSyncScheduler(ctx, { DB });
+  try {
+    const first = await scheduler.ensureScheduled();
+    assert.equal(first.scheduledAt, Date.parse("2026-12-03T04:00:00.000Z"));
+    const second = await scheduler.ensureScheduled();
+    assert.equal(second.scheduledAt, first.scheduledAt);
+    assert.equal(ctx.storage.alarm, first.scheduledAt);
+  } finally {
+    globalThis.Date = OriginalDate;
+    DB.sqlite.close();
+  }
+});
+
+test("Durable Object 中午之后首次初始化会尽快执行当天入队，并在队列完成后预约次日中午", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:10:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const DB = createD1();
+  const ctx = createAlarmContext();
+  const scheduler = new ForkSyncScheduler(ctx, { DB, GITHUB_TOKEN: "test-token" });
+  try {
+    await scheduler.ensureScheduled();
+    assert.equal(ctx.storage.alarm, fixedNow + 1000);
+    await scheduler.alarm();
+    assert.equal(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = 'daily_enqueue_date'").get().state_value,
+      "2026-12-03",
+    );
+    assert.equal(ctx.storage.alarm, Date.parse("2026-12-04T04:00:00.000Z"));
+  } finally {
+    globalThis.Date = OriginalDate;
+    DB.sqlite.close();
+  }
+});
+
+test("Durable Object 有超过 6 个任务时会按需安排下一次闹钟，而不是每分钟空轮询", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(707, "alarm-batch", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "alarm-batch", "User", 707);
+  const insertRepo = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+  );
+  for (let i = 1; i <= 7; i++) {
+    insertRepo.run(-1, 9700 + i, "alarm-batch", "fork-" + i, "alarm-batch/fork-" + i,
+      "upstream", "project-" + i, "main", "main");
+  }
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ ahead_by: 0, behind_by: 0 }), { status: 200 });
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), { DB, GITHUB_TOKEN: "test-token" });
+  const ctx = scheduler.ctx;
+  try {
+    await scheduler.alarm();
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'completed'").get().count, 6);
+    assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'pending'").get().count, 1);
+    assert.equal(ctx.storage.alarm, fixedNow + 60 * 1000);
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+test("Durable Object wake 会把较晚的每日闹钟提前到队列唤醒时间", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T03:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+  const DB = createD1();
+  const ctx = createAlarmContext();
+  ctx.storage.alarm = Date.parse("2026-12-03T04:00:00.000Z");
+  const scheduler = new ForkSyncScheduler(ctx, { DB });
+  try {
+    const result = await scheduler.wake();
+    assert.equal(ctx.storage.alarm, fixedNow + 1000);
+    assert.equal(result.scheduledAt, fixedNow + 1000);
+  } finally {
+    globalThis.Date = OriginalDate;
     DB.sqlite.close();
   }
 });
