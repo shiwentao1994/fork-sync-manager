@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker, { ForkSyncScheduler } from "../src/index.js";
 import { createSessionCookie } from "../src/security.js";
+import { DurableObject as TestDurableObject } from "./cloudflare-workers-test-shim.js";
 
 const migrationFiles = ["0001_initial_schema.sql"];
 
@@ -539,5 +540,19 @@ test("Durable Object 处理队列异常时会安排一分钟后重试", async ()
     assert.equal(ctx.storage.alarm, fixedNow + 60 * 1000);
   } finally {
     globalThis.Date = OriginalDate;
+  }
+});
+
+
+test("ForkSyncScheduler extends the Cloudflare DurableObject base required for RPC", () => {
+  const DB = createD1();
+  const ctx = createAlarmContext();
+  try {
+    const scheduler = new ForkSyncScheduler(ctx, { DB });
+    assert.ok(scheduler instanceof TestDurableObject);
+    assert.equal(scheduler.ctx, ctx);
+    assert.equal(scheduler.env.DB, DB);
+  } finally {
+    DB.sqlite.close();
   }
 });

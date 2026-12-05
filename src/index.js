@@ -1,3 +1,4 @@
+import { DurableObject } from "cloudflare:workers";
 import {
   compareForkToUpstream,
   getAuthenticatedGitHubUser,
@@ -690,10 +691,9 @@ async function wakeBackgroundScheduler(env) {
  * Queue retries and batches are scheduled from their actual due times rather
  * than polling every minute.
  */
-export class ForkSyncScheduler {
+export class ForkSyncScheduler extends DurableObject {
   constructor(ctx, env) {
-    this.ctx = ctx;
-    this.env = env;
+    super(ctx, env);
   }
 
   async ensureScheduled() {
