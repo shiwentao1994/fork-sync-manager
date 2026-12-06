@@ -630,8 +630,8 @@ test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", asyn
     assert.ok(repositoryNotification);
     assert.match(repositoryNotification.desp, /自动定时任务/);
     assert.ok(dailySummary);
-    assert.match(dailySummary.desp, /检查仓库：\\*\\* 1/);
-    assert.match(dailySummary.desp, /同步成功：\\*\\* 1/);
+    assert.match(dailySummary.desp, /检查仓库：\*\* 1/);
+    assert.match(dailySummary.desp, /同步成功：\*\* 1/);
     assert.equal(
       DB.sqlite.prepare("SELECT result_status FROM sync_queue").get().result_status,
       "success",
@@ -711,9 +711,9 @@ test("每日自动同步日报会等待所有批次完成，并在全部仓库�
     const summaries = pushes.filter((item) => item.title.includes("自动同步日报"));
     assert.equal(summaries.length, 1);
     assert.match(summaries[0].title, /2026-12-03/);
-    assert.match(summaries[0].desp, /检查仓库：\\*\\* 7/);
-    assert.match(summaries[0].desp, /同步成功：\\*\\* 0/);
-    assert.match(summaries[0].desp, /已经是最新：\\*\\* 7/);
+    assert.match(summaries[0].desp, /检查仓库：\*\* 7/);
+    assert.match(summaries[0].desp, /同步成功：\*\* 0/);
+    assert.match(summaries[0].desp, /已经是最新：\*\* 7/);
     assert.match(summaries[0].desp, /所有仓库均已是最新/);
 
     nowMs += 60 * 1000;
@@ -756,7 +756,7 @@ test("没有开启自动同步的仓库时仍会发送零仓库日报", async ()
     await scheduler.alarm();
     assert.equal(pushes.length, 1);
     assert.match(pushes[0].title, /自动同步日报/);
-    assert.match(pushes[0].desp, /检查仓库：\\*\\* 0/);
+    assert.match(pushes[0].desp, /检查仓库：\*\* 0/);
     assert.match(pushes[0].desp, /今天没有开启自动同步的仓库/);
     assert.equal(
       DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
