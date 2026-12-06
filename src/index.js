@@ -285,7 +285,15 @@ function notificationTriggerLabel(triggerType) {
 }
 
 async function notifySyncResult(env, repo, triggerType, status, message, details = {}) {
-  if (!env.SC3_SENDKEY || !["success", "conflict", "error"].includes(status)) return;
+  if (!["success", "conflict", "error"].includes(status)) return;
+  if (!env.SC3_SENDKEY) {
+    console.warn("Server酱³ 未配置 SC3_SENDKEY，跳过通知", {
+      repository: repo.full_name,
+      triggerType,
+      syncStatus: status,
+    });
+    return;
+  }
   const succeeded = status === "success";
   const title = (succeeded ? "✅ 分叉仓库同步成功：" : "❌ 分叉仓库同步失败：") + repo.full_name;
   const lines = [
@@ -308,15 +316,33 @@ async function notifySyncResult(env, repo, triggerType, status, message, details
     if (!result.ok) {
       console.warn("Server酱³ 推送发送失败", {
         repository: repo.full_name,
+        triggerType,
+        syncStatus: status,
+        skipped: Boolean(result.skipped),
         httpStatus: result.httpStatus || null,
-        code: result.code,
+        code: result.code ?? null,
         message: result.message,
+      });
+    } else {
+      console.info("Server酱³ 推送发送成功", {
+        repository: repo.full_name,
+        triggerType,
+        syncStatus: status,
+        httpStatus: result.httpStatus,
+        code: result.code,
       });
     }
   } catch (error) {
     console.warn("Server酱³ 推送调用异常", {
       repository: repo.full_name,
+      triggerType,
+      syncStatus: status,
+      name: error.name || "Error",
+      code: error.code || null,
       message: error.message || "未知推送错误",
+      cause: error.cause?.message || null,
+      endpointHost: error.endpointHost || null,
+      timeoutMs: error.timeoutMs || null,
     });
   }
 }

@@ -556,3 +556,93 @@ test("ForkSyncScheduler extends the Cloudflare DurableObject base required for R
     DB.sqlite.close();
   }
 });
+
+
+test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(808, "alarm-notify", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "alarm-notify", "User", 808);
+  DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+  ).run(-1, 9801, "alarm-notify", "CloudSSH", "alarm-notify/CloudSSH",
+    "upstream", "CloudSSH", "main", "main");
+
+  const originalFetch = globalThis.fetch;
+  const originalAbortSignalTimeout = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+  let compareCalls = 0;
+  let mergeCalls = 0;
+  let notificationCalls = 0;
+  let notificationPayload;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes("api.github.com") && target.includes("/compare/")) {
+      compareCalls++;
+      return new Response(JSON.stringify({ ahead_by: 0, behind_by: 1 }), { status: 200 });
+    }
+    if (target.includes("api.github.com") && target.includes("/merge-upstream")) {
+      mergeCalls++;
+      // The GitHub calls for this Alarm have completed. Simulate the runtime
+      // constraint reported for the notification call only.
+      Object.defineProperty(AbortSignal, "timeout", {
+        configurable: true,
+        writable: true,
+        value() { throw new Error("AbortSignal.timeout requires an active Request context"); },
+      });
+      return new Response(JSON.stringify({ message: "fast-forwarded" }), { status: 200 });
+    }
+    if (target.includes(".push.ft07.com/send/")) {
+      notificationCalls++;
+      notificationPayload = JSON.parse(init.body);
+      assert.equal(init.method, "POST");
+      assert.equal(init.signal instanceof AbortSignal, true);
+      return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+    }
+    throw new Error("Unexpected test fetch URL: " + target);
+  };
+
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    GITHUB_TOKEN: "test-token",
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+
+  try {
+    await scheduler.alarm();
+
+    assert.equal(compareCalls, 1);
+    assert.equal(mergeCalls, 1);
+    assert.equal(notificationCalls, 1);
+    assert.ok(notificationPayload.title.includes("alarm-notify/CloudSSH"));
+    assert.match(notificationPayload.desp, /自动定时任务/);
+    assert.equal(
+      DB.sqlite.prepare("SELECT result_status FROM sync_queue").get().result_status,
+      "success",
+    );
+    assert.equal(
+      DB.sqlite.prepare("SELECT status FROM sync_logs ORDER BY id DESC LIMIT 1").get().status,
+      "success",
+    );
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    if (originalAbortSignalTimeout) {
+      Object.defineProperty(AbortSignal, "timeout", originalAbortSignalTimeout);
+    } else {
+      delete AbortSignal.timeout;
+    }
+    DB.sqlite.close();
+  }
+});
