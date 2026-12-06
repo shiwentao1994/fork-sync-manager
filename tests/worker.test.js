@@ -824,3 +824,207 @@ test("日报推送失败后会记录重试时间，并在后续 Alarm 成功补�
     DB.sqlite.close();
   }
 });
+
+
+test("日报发送后当天新增自动同步任务时会等待任务完成并发送更新版日报", async () => {
+  const OriginalDate = globalThis.Date;
+  let nowMs = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  };
+
+  const DB = createD1();
+  const originalFetch = globalThis.fetch;
+  const pushes = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes("api.github.com") && target.includes("/compare/")) {
+      return new Response(JSON.stringify({ ahead_by: 0, behind_by: 0 }), { status: 200 });
+    }
+    if (target.includes(".push.ft07.com/send/")) {
+      pushes.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+    }
+    throw new Error("Unexpected test fetch URL: " + target);
+  };
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    GITHUB_TOKEN: "test-token",
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+
+  try {
+    await scheduler.alarm();
+    assert.equal(pushes.length, 1);
+    assert.match(pushes[0].desp, /今天没有开启自动同步的仓库/);
+
+    DB.sqlite.prepare(
+      "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+    ).run(919, "late-enable", "2026-12-03T00:00:00.000Z");
+    DB.sqlite.prepare(
+      "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+    ).run(-1, "late-enable", "User", 919);
+    const repo = DB.sqlite.prepare(
+      "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+      "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+    ).run(-1, 9919, "late-enable", "fork", "late-enable/fork",
+      "upstream", "project", "main", "main");
+    nowMs += 1000;
+    const insertedAt = new Date(nowMs).toISOString();
+    DB.sqlite.prepare(
+      "INSERT INTO sync_queue (repository_id, schedule_date, status, attempts, available_at, created_at, updated_at) " +
+      "VALUES (?, '2026-12-03', 'pending', 0, ?, ?, ?)",
+    ).run(Number(repo.lastInsertRowid), Math.floor(nowMs / 1000), insertedAt, insertedAt);
+
+    await scheduler.alarm();
+
+    assert.equal(pushes.length, 2);
+    assert.match(pushes[1].title, /日报更新/);
+    assert.match(pushes[1].desp, /检查仓库：\*\* 1/);
+    assert.match(pushes[1].desp, /已经是最新：\*\* 1/);
+    assert.equal(
+      DB.sqlite.prepare("SELECT status || ':' || result_status AS value FROM sync_queue").get().value,
+      "completed:up_to_date",
+    );
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+test("日报重试到期但队列任务尚未到期时不会每秒唤醒", async () => {
+  const OriginalDate = globalThis.Date;
+  const nowMs = Date.parse("2026-12-03T04:10:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  };
+
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(929, "retry-wait", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "retry-wait", "User", 929);
+  const repo = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+  ).run(-1, 9929, "retry-wait", "fork", "retry-wait/fork",
+    "upstream", "project", "main", "main");
+  const queueDueAt = Math.floor(nowMs / 1000) + 300;
+  DB.sqlite.prepare(
+    "INSERT INTO sync_queue (repository_id, schedule_date, status, attempts, available_at) " +
+    "VALUES (?, '2026-12-03', 'pending', 0, ?)",
+  ).run(Number(repo.lastInsertRowid), queueDueAt);
+  DB.sqlite.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value) VALUES (?, ?), (?, ?)",
+  ).run(
+    "daily_enqueue_date", "2026-12-03",
+    "daily_summary_retry_2026-12-03", "1:" + (Math.floor(nowMs / 1000) - 30),
+  );
+
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+  try {
+    await scheduler.alarm();
+    assert.equal(scheduler.ctx.storage.alarm, queueDueAt * 1000);
+    assert.ok(scheduler.ctx.storage.alarm > nowMs + 60 * 1000);
+  } finally {
+    globalThis.Date = OriginalDate;
+    DB.sqlite.close();
+  }
+});
+
+test("日报包含跳过任务时不会误报所有仓库均已是最新", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(939, "skipped-digest", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "skipped-digest", "User", 939);
+  const repo = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+  ).run(-1, 9939, "skipped-digest", "fork", "skipped-digest/fork",
+    "upstream", "project", "main", "main");
+  DB.sqlite.prepare(
+    "INSERT INTO sync_queue (repository_id, schedule_date, status, attempts, available_at, result_status) " +
+    "VALUES (?, '2026-12-03', 'completed', 1, ?, 'skipped')",
+  ).run(Number(repo.lastInsertRowid), Math.floor(fixedNow / 1000));
+  DB.sqlite.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value) VALUES ('daily_enqueue_date', '2026-12-03')",
+  ).run();
+
+  const originalFetch = globalThis.fetch;
+  const pushes = [];
+  globalThis.fetch = async (url, init = {}) => {
+    assert.ok(String(url).includes(".push.ft07.com/send/"));
+    pushes.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+  };
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+
+  try {
+    await scheduler.alarm();
+    assert.equal(pushes.length, 1);
+    assert.match(pushes[0].desp, /跳过任务：\*\* 1/);
+    assert.doesNotMatch(pushes[0].desp, /所有仓库均已是最新/);
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+test("已经发送日报的日期会清理残留重试状态且不安排无意义闹钟", async () => {
+  const OriginalDate = globalThis.Date;
+  const nowMs = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  };
+
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value) VALUES (?, ?), (?, ?)",
+  ).run(
+    "daily_enqueue_date", "2026-12-03",
+    "daily_summary_sent_2026-12-03", new Date(nowMs - 60_000).toISOString(),
+  );
+  DB.sqlite.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value) VALUES (?, ?)",
+  ).run("daily_summary_retry_2026-12-03", "2:" + (Math.floor(nowMs / 1000) - 30));
+
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+  try {
+    await scheduler.alarm();
+    assert.equal(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+        .get("daily_summary_retry_2026-12-03") ?? null,
+      null,
+    );
+    assert.equal(scheduler.ctx.storage.alarm, Date.parse("2026-12-04T04:00:00.000Z"));
+  } finally {
+    globalThis.Date = OriginalDate;
+    DB.sqlite.close();
+  }
+});
