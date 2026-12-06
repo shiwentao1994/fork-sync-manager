@@ -627,7 +627,7 @@ async function sendReadyDailySyncSummaries(env, currentScheduleDate = null) {
   ).all();
   for (const row of retryRows.results || []) {
     const date = String(row.state_key || "").slice(20);
-    if (/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) dates.add(date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) dates.add(date);
   }
 
   for (const date of [...dates].sort()) {
