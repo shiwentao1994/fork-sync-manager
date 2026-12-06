@@ -625,7 +625,7 @@ test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", asyn
     assert.equal(compareCalls, 1);
     assert.equal(mergeCalls, 1);
     assert.equal(notificationCalls, 1);
-    assert.match(notificationPayload.title, /alarm-notify\\/CloudSSH/);
+    assert.ok(notificationPayload.title.includes("alarm-notify/CloudSSH"));
     assert.match(notificationPayload.desp, /自动定时任务/);
     assert.equal(
       DB.sqlite.prepare("SELECT result_status FROM sync_queue").get().result_status,
