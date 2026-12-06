@@ -798,7 +798,7 @@ test("日报推送失败后会记录重试时间，并在后续 Alarm 成功补�
     assert.equal(pushAttempts, 1);
     assert.equal(
       DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
-        .get("daily_summary_sent_2026-12-03"),
+        .get("daily_summary_sent_2026-12-03")?.state_value ?? null,
       null,
     );
     const retry = DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
@@ -815,7 +815,7 @@ test("日报推送失败后会记录重试时间，并在后续 Alarm 成功补�
     );
     assert.equal(
       DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
-        .get("daily_summary_retry_2026-12-03"),
+        .get("daily_summary_retry_2026-12-03")?.state_value ?? null,
       null,
     );
   } finally {
