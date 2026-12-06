@@ -1,4 +1,4 @@
-const SC3_SENDKEY_PATTERN = /^sctp(\\d+)t[A-Za-z0-9._~-]+$/;
+const SC3_SENDKEY_PATTERN = /^sctp(\d+)t[A-Za-z0-9._~-]+$/;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
 export function getServerChanEndpoint(sendkey) {
