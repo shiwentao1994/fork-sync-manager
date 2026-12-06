@@ -508,6 +508,133 @@ async function ensureDailySchedule(env, scheduleDate) {
   return queued;
 }
 
+async function saveSchedulerState(env, stateKey, stateValue) {
+  await env.DB.prepare(
+    "INSERT INTO scheduler_state (state_key, state_value, updated_at) VALUES (?, ?, ?) " +
+    "ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = excluded.updated_at",
+  ).bind(stateKey, String(stateValue), new Date().toISOString()).run();
+}
+
+async function maybeSendDailySyncSummary(env, scheduleDate) {
+  if (!scheduleDate) return false;
+
+  const sentKey = "daily_summary_sent_" + scheduleDate;
+  const retryKey = "daily_summary_retry_" + scheduleDate;
+  const sent = await env.DB.prepare(
+    "SELECT state_value FROM scheduler_state WHERE state_key = ?",
+  ).bind(sentKey).first();
+  if (sent) return true;
+
+  if (!env.SC3_SENDKEY) {
+    console.warn("每日自动同步总结未发送：未配置 SC3_SENDKEY", { scheduleDate });
+    return false;
+  }
+
+  const unfinished = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? AND status IN ('pending', 'processing')",
+  ).bind(scheduleDate).first();
+  if (Number(unfinished?.count) > 0) return false;
+
+  const retryState = await env.DB.prepare(
+    "SELECT state_value FROM scheduler_state WHERE state_key = ?",
+  ).bind(retryKey).first();
+  const retryParts = String(retryState?.state_value || "").split(":");
+  const previousAttempts = Math.max(0, Number(retryParts[0]) || 0);
+  const retryAt = Math.max(0, Number(retryParts[1]) || 0);
+  if (retryAt > nowSeconds()) return false;
+
+  const grouped = await env.DB.prepare(
+    "SELECT result_status, COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? GROUP BY result_status",
+  ).bind(scheduleDate).all();
+  const counts = {
+    success: 0,
+    up_to_date: 0,
+    conflict: 0,
+    error: 0,
+    skipped: 0,
+  };
+  for (const row of grouped.results || []) {
+    if (Object.hasOwn(counts, row.result_status)) {
+      counts[row.result_status] = Number(row.count) || 0;
+    }
+  }
+
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const lines = [
+    "**日期：** " + scheduleDate,
+    "**检查仓库：** " + total,
+    "✅ **同步成功：** " + counts.success,
+    "🟢 **已经是最新：** " + counts.up_to_date,
+    "⚠️ **同步冲突：** " + counts.conflict,
+    "❌ **执行失败：** " + counts.error,
+    "⏭ **跳过任务：** " + counts.skipped,
+  ];
+  if (total === 0) {
+    lines.push("", "今天没有开启自动同步的仓库，定时任务已完成检查。");
+  } else if (counts.success === 0 && counts.conflict === 0 && counts.error === 0) {
+    lines.push("", "所有仓库均已是最新，没有发现需要同步的上游新提交。");
+  } else if (counts.conflict > 0 || counts.error > 0) {
+    lines.push("", "部分仓库需要关注，请查看管理页面中的同步记录。");
+  } else {
+    lines.push("", "今日自动同步任务已全部完成。");
+  }
+  lines.push("", "**完成时间：** " + formatBeijingTime());
+
+  try {
+    const result = await sendServerChanNotification(env, {
+      title: "📊 Fork 自动同步日报：" + scheduleDate,
+      desp: lines.join("\n\n"),
+      tags: "Fork",
+      short: "每日自动同步总结 · " + scheduleDate,
+    });
+    if (!result.ok) {
+      throw new Error(result.message || "Server酱³ 未确认日报推送成功。");
+    }
+
+    await saveSchedulerState(env, sentKey, new Date().toISOString());
+    await env.DB.prepare("DELETE FROM scheduler_state WHERE state_key = ?").bind(retryKey).run();
+    console.info("每日自动同步总结推送成功", {
+      scheduleDate,
+      total,
+      ...counts,
+      httpStatus: result.httpStatus || null,
+      code: result.code ?? null,
+    });
+    return true;
+  } catch (error) {
+    const attempts = previousAttempts + 1;
+    const retryDelaySeconds = Math.min(60 * 60, 60 * (2 ** Math.min(attempts - 1, 6)));
+    const nextRetryAt = nowSeconds() + retryDelaySeconds;
+    await saveSchedulerState(env, retryKey, attempts + ":" + nextRetryAt);
+    console.warn("每日自动同步总结推送失败，将自动重试", {
+      scheduleDate,
+      attempts,
+      retryAfterSeconds: retryDelaySeconds,
+      name: error?.name || "Error",
+      code: error?.code || null,
+      message: error?.message || "未知推送错误",
+    });
+    return false;
+  }
+}
+
+async function sendReadyDailySyncSummaries(env, currentScheduleDate = null) {
+  const dates = new Set();
+  if (currentScheduleDate) dates.add(currentScheduleDate);
+
+  const retryRows = await env.DB.prepare(
+    "SELECT state_key FROM scheduler_state WHERE substr(state_key, 1, 20) = 'daily_summary_retry_'",
+  ).all();
+  for (const row of retryRows.results || []) {
+    const date = String(row.state_key || "").slice(20);
+    if (/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) dates.add(date);
+  }
+
+  for (const date of [...dates].sort()) {
+    await maybeSendDailySyncSummary(env, date);
+  }
+}
+
 async function claimQueueJob(env, queueId) {
   const now = nowSeconds();
   const leaseToken = crypto.randomUUID();
@@ -656,6 +783,9 @@ async function processSyncQueue(env, scheduleDate = null) {
       }
     }
 
+    // The daily digest is emitted only after every queue item for that date is terminal.
+    // Older failed digest attempts are retried on later alarms as well.
+    await sendReadyDailySyncSummaries(env, scheduleDate);
   } finally {
     await releaseQueueProcessorLock(env, processorLockToken);
   }
@@ -693,10 +823,26 @@ async function getNextQueueWakeTime(env, nowMs = Date.now()) {
   return nextAtMs <= nowMs ? nowMs + 60 * 1000 : Math.max(nowMs + 1000, nextAtMs);
 }
 
+async function getNextDailySummaryRetryTime(env, nowMs = Date.now()) {
+  if (!env.SC3_SENDKEY) return null;
+  const retries = await env.DB.prepare(
+    "SELECT state_value FROM scheduler_state WHERE substr(state_key, 1, 20) = 'daily_summary_retry_'",
+  ).all();
+  let nextRetryMs = null;
+  for (const row of retries.results || []) {
+    const retryAtSeconds = Number(String(row.state_value || "").split(":")[1]);
+    if (!Number.isFinite(retryAtSeconds) || retryAtSeconds <= 0) continue;
+    const retryAtMs = Math.max(nowMs + 1000, retryAtSeconds * 1000);
+    nextRetryMs = nextRetryMs === null ? retryAtMs : Math.min(nextRetryMs, retryAtMs);
+  }
+  return nextRetryMs;
+}
+
 async function getNextSchedulerAlarmTime(env, nowMs = Date.now()) {
   const dailyAt = nextBeijingNoonTimestamp(nowMs);
   const queueAt = await getNextQueueWakeTime(env, nowMs);
-  return Math.min(dailyAt, queueAt ?? dailyAt);
+  const summaryAt = await getNextDailySummaryRetryTime(env, nowMs);
+  return Math.min(dailyAt, queueAt ?? dailyAt, summaryAt ?? dailyAt);
 }
 
 async function ensureBackgroundScheduler(env) {

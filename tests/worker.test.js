@@ -584,7 +584,7 @@ test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", asyn
   let compareCalls = 0;
   let mergeCalls = 0;
   let notificationCalls = 0;
-  let notificationPayload;
+  const notificationPayloads = [];
 
   globalThis.fetch = async (url, init = {}) => {
     const target = String(url);
@@ -605,7 +605,7 @@ test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", asyn
     }
     if (target.includes(".push.ft07.com/send/")) {
       notificationCalls++;
-      notificationPayload = JSON.parse(init.body);
+      notificationPayloads.push(JSON.parse(init.body));
       assert.equal(init.method, "POST");
       assert.equal(init.signal instanceof AbortSignal, true);
       return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
@@ -624,9 +624,14 @@ test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", asyn
 
     assert.equal(compareCalls, 1);
     assert.equal(mergeCalls, 1);
-    assert.equal(notificationCalls, 1);
-    assert.ok(notificationPayload.title.includes("alarm-notify/CloudSSH"));
-    assert.match(notificationPayload.desp, /自动定时任务/);
+    assert.equal(notificationCalls, 2);
+    const repositoryNotification = notificationPayloads.find((item) => item.title.includes("alarm-notify/CloudSSH"));
+    const dailySummary = notificationPayloads.find((item) => item.title.includes("自动同步日报"));
+    assert.ok(repositoryNotification);
+    assert.match(repositoryNotification.desp, /自动定时任务/);
+    assert.ok(dailySummary);
+    assert.match(dailySummary.desp, /检查仓库： 1/);
+    assert.match(dailySummary.desp, /同步成功： 1/);
     assert.equal(
       DB.sqlite.prepare("SELECT result_status FROM sync_queue").get().result_status,
       "success",
@@ -643,6 +648,179 @@ test("Durable Object Alarm 同步成功后可以发送 Server酱³ 通知", asyn
     } else {
       delete AbortSignal.timeout;
     }
+    DB.sqlite.close();
+  }
+});
+
+
+test("每日自动同步日报会等待所有批次完成，并在全部仓库已是最新时只推送一次", async () => {
+  const OriginalDate = globalThis.Date;
+  let nowMs = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  };
+
+  const DB = createD1();
+  DB.sqlite.prepare(
+    "INSERT INTO users (github_user_id, login, last_login_at) VALUES (?, ?, ?)",
+  ).run(909, "daily-digest", "2026-12-03T00:00:00.000Z");
+  DB.sqlite.prepare(
+    "INSERT INTO installations (installation_id, account_login, account_type, github_user_id) VALUES (?, ?, ?, ?)",
+  ).run(-1, "daily-digest", "User", 909);
+  const insertRepo = DB.sqlite.prepare(
+    "INSERT INTO tracked_repositories (installation_id, github_repo_id, owner_login, repo_name, full_name, " +
+    "upstream_owner, upstream_repo, branch, upstream_branch, auto_sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+  );
+  for (let i = 1; i <= 7; i++) {
+    insertRepo.run(-1, 9900 + i, "daily-digest", "fork-" + i, "daily-digest/fork-" + i,
+      "upstream", "project-" + i, "main", "main");
+  }
+
+  const originalFetch = globalThis.fetch;
+  const pushes = [];
+  let compareCalls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes("api.github.com") && target.includes("/compare/")) {
+      compareCalls++;
+      return new Response(JSON.stringify({ ahead_by: 0, behind_by: 0 }), { status: 200 });
+    }
+    if (target.includes(".push.ft07.com/send/")) {
+      pushes.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+    }
+    throw new Error("Unexpected test fetch URL: " + target);
+  };
+
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    GITHUB_TOKEN: "test-token",
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+
+  try {
+    await scheduler.alarm();
+    assert.equal(compareCalls, 6);
+    assert.equal(pushes.filter((item) => item.title.includes("自动同步日报")).length, 0);
+
+    nowMs += 60 * 1000;
+    await scheduler.alarm();
+    assert.equal(compareCalls, 7);
+
+    const summaries = pushes.filter((item) => item.title.includes("自动同步日报"));
+    assert.equal(summaries.length, 1);
+    assert.match(summaries[0].title, /2026-12-03/);
+    assert.match(summaries[0].desp, /检查仓库： 7/);
+    assert.match(summaries[0].desp, /同步成功： 0/);
+    assert.match(summaries[0].desp, /已经是最新： 7/);
+    assert.match(summaries[0].desp, /所有仓库均已是最新/);
+
+    nowMs += 60 * 1000;
+    await scheduler.alarm();
+    assert.equal(pushes.filter((item) => item.title.includes("自动同步日报")).length, 1);
+    assert.ok(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+        .get("daily_summary_sent_2026-12-03").state_value,
+    );
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+test("没有开启自动同步的仓库时仍会发送零仓库日报", async () => {
+  const OriginalDate = globalThis.Date;
+  const fixedNow = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return fixedNow; }
+  };
+
+  const DB = createD1();
+  const originalFetch = globalThis.fetch;
+  const pushes = [];
+  globalThis.fetch = async (url, init = {}) => {
+    assert.ok(String(url).includes(".push.ft07.com/send/"));
+    pushes.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+  };
+
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+
+  try {
+    await scheduler.alarm();
+    assert.equal(pushes.length, 1);
+    assert.match(pushes[0].title, /自动同步日报/);
+    assert.match(pushes[0].desp, /检查仓库： 0/);
+    assert.match(pushes[0].desp, /今天没有开启自动同步的仓库/);
+    assert.equal(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+        .get("daily_summary_sent_2026-12-03").state_value !== null,
+      true,
+    );
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
+    DB.sqlite.close();
+  }
+});
+
+test("日报推送失败后会记录重试时间，并在后续 Alarm 成功补发", async () => {
+  const OriginalDate = globalThis.Date;
+  let nowMs = Date.parse("2026-12-03T04:00:00.000Z");
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  };
+
+  const DB = createD1();
+  const originalFetch = globalThis.fetch;
+  let pushAttempts = 0;
+  globalThis.fetch = async (url) => {
+    assert.ok(String(url).includes(".push.ft07.com/send/"));
+    pushAttempts++;
+    if (pushAttempts === 1) throw new TypeError("simulated ServerChan outage");
+    return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+  };
+
+  const scheduler = new ForkSyncScheduler(createAlarmContext(), {
+    DB,
+    SC3_SENDKEY: "sctp123tSomeToken",
+  });
+
+  try {
+    await scheduler.alarm();
+    assert.equal(pushAttempts, 1);
+    assert.equal(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+        .get("daily_summary_sent_2026-12-03"),
+      null,
+    );
+    const retry = DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+      .get("daily_summary_retry_2026-12-03");
+    assert.match(retry.state_value, /^1:/);
+    assert.equal(scheduler.ctx.storage.alarm, nowMs + 60 * 1000);
+
+    nowMs += 60 * 1000;
+    await scheduler.alarm();
+    assert.equal(pushAttempts, 2);
+    assert.ok(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+        .get("daily_summary_sent_2026-12-03").state_value,
+    );
+    assert.equal(
+      DB.sqlite.prepare("SELECT state_value FROM scheduler_state WHERE state_key = ?")
+        .get("daily_summary_retry_2026-12-03"),
+      null,
+    );
+  } finally {
+    globalThis.Date = OriginalDate;
+    globalThis.fetch = originalFetch;
     DB.sqlite.close();
   }
 });
