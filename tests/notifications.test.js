@@ -109,7 +109,7 @@ test("network failures preserve the underlying error for diagnosis", async () =>
         assert.equal(error.code, "SC3_NETWORK_ERROR");
         assert.equal(error.cause, networkCause);
         assert.match(error.message, /simulated DNS lookup failure/);
-        assert.match(error.endpointHost, /123\\.push\\.ft07\\.com/);
+        assert.equal(error.endpointHost, "123.push.ft07.com");
         assert.equal(error.message.includes("SomeToken"), false);
         return true;
       },
