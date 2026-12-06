@@ -826,7 +826,7 @@ test("日报推送失败后会记录重试时间，并在后续 Alarm 成功补�
 });
 
 
-test("日报发送后当天新增自动同步任务时会发送更新版日报", async () => {
+test("日报发送后当天新增自动同步任务时会等待任务完成并发送更新版日报", async () => {
   const OriginalDate = globalThis.Date;
   let nowMs = Date.parse("2026-12-03T04:00:00.000Z");
   globalThis.Date = class extends OriginalDate {
@@ -838,12 +838,19 @@ test("日报发送后当天新增自动同步任务时会发送更新版日报",
   const originalFetch = globalThis.fetch;
   const pushes = [];
   globalThis.fetch = async (url, init = {}) => {
-    assert.ok(String(url).includes(".push.ft07.com/send/"));
-    pushes.push(JSON.parse(init.body));
-    return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+    const target = String(url);
+    if (target.includes("api.github.com") && target.includes("/compare/")) {
+      return new Response(JSON.stringify({ ahead_by: 0, behind_by: 0 }), { status: 200 });
+    }
+    if (target.includes(".push.ft07.com/send/")) {
+      pushes.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ code: 0, message: "ok" }), { status: 200 });
+    }
+    throw new Error("Unexpected test fetch URL: " + target);
   };
   const scheduler = new ForkSyncScheduler(createAlarmContext(), {
     DB,
+    GITHUB_TOKEN: "test-token",
     SC3_SENDKEY: "sctp123tSomeToken",
   });
 
@@ -866,8 +873,8 @@ test("日报发送后当天新增自动同步任务时会发送更新版日报",
     nowMs += 1000;
     const insertedAt = new Date(nowMs).toISOString();
     DB.sqlite.prepare(
-      "INSERT INTO sync_queue (repository_id, schedule_date, status, attempts, available_at, result_status, created_at, updated_at) " +
-      "VALUES (?, '2026-12-03', 'completed', 1, ?, 'up_to_date', ?, ?)",
+      "INSERT INTO sync_queue (repository_id, schedule_date, status, attempts, available_at, created_at, updated_at) " +
+      "VALUES (?, '2026-12-03', 'pending', 0, ?, ?, ?)",
     ).run(Number(repo.lastInsertRowid), Math.floor(nowMs / 1000), insertedAt, insertedAt);
 
     await scheduler.alarm();
@@ -876,6 +883,10 @@ test("日报发送后当天新增自动同步任务时会发送更新版日报",
     assert.match(pushes[1].title, /日报更新/);
     assert.match(pushes[1].desp, /检查仓库：\*\* 1/);
     assert.match(pushes[1].desp, /已经是最新：\*\* 1/);
+    assert.equal(
+      DB.sqlite.prepare("SELECT status || ':' || result_status AS value FROM sync_queue").get().value,
+      "completed:up_to_date",
+    );
   } finally {
     globalThis.Date = OriginalDate;
     globalThis.fetch = originalFetch;
