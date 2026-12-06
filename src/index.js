@@ -515,6 +515,28 @@ async function saveSchedulerState(env, stateKey, stateValue) {
   ).bind(stateKey, String(stateValue), new Date().toISOString()).run();
 }
 
+async function dailySummaryHasNewQueueItems(env, scheduleDate, sentStateValue) {
+  const value = String(sentStateValue || "");
+  const separator = value.lastIndexOf("|");
+  if (separator >= 0) {
+    const previousMaxId = Number(value.slice(separator + 1));
+    if (Number.isSafeInteger(previousMaxId) && previousMaxId >= 0) {
+      const latest = await env.DB.prepare(
+        "SELECT MAX(id) AS max_id FROM sync_queue WHERE schedule_date = ?",
+      ).bind(scheduleDate).first();
+      return (Number(latest?.max_id) || 0) > previousMaxId;
+    }
+  }
+
+  // Backward compatibility for sent markers written before the queue watermark existed.
+  const sentAt = separator >= 0 ? value.slice(0, separator) : value;
+  if (!sentAt) return true;
+  const later = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? AND created_at > ?",
+  ).bind(scheduleDate, sentAt).first();
+  return Number(later?.count) > 0;
+}
+
 async function maybeSendDailySyncSummary(env, scheduleDate) {
   if (!scheduleDate) return false;
 
@@ -523,7 +545,15 @@ async function maybeSendDailySyncSummary(env, scheduleDate) {
   const sent = await env.DB.prepare(
     "SELECT state_value FROM scheduler_state WHERE state_key = ?",
   ).bind(sentKey).first();
-  if (sent) return true;
+  const isUpdate = Boolean(
+    sent && await dailySummaryHasNewQueueItems(env, scheduleDate, sent.state_value),
+  );
+
+  if (sent && !isUpdate) {
+    // A successful delivery always wins over an obsolete retry marker.
+    await env.DB.prepare("DELETE FROM scheduler_state WHERE state_key = ?").bind(retryKey).run();
+    return true;
+  }
 
   if (!env.SC3_SENDKEY) {
     console.warn("每日自动同步总结未发送：未配置 SC3_SENDKEY", { scheduleDate });
@@ -534,14 +564,6 @@ async function maybeSendDailySyncSummary(env, scheduleDate) {
     "SELECT COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? AND status IN ('pending', 'processing')",
   ).bind(scheduleDate).first();
   if (Number(unfinished?.count) > 0) return false;
-
-  const retryState = await env.DB.prepare(
-    "SELECT state_value FROM scheduler_state WHERE state_key = ?",
-  ).bind(retryKey).first();
-  const retryParts = String(retryState?.state_value || "").split(":");
-  const previousAttempts = Math.max(0, Number(retryParts[0]) || 0);
-  const retryAt = Math.max(0, Number(retryParts[1]) || 0);
-  if (retryAt > nowSeconds()) return false;
 
   const grouped = await env.DB.prepare(
     "SELECT result_status, COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? GROUP BY result_status",
@@ -559,6 +581,28 @@ async function maybeSendDailySyncSummary(env, scheduleDate) {
     }
   }
 
+  // Store a queue-id watermark with the successful send marker. This detects jobs
+  // added later on the same Beijing date without relying on timestamp precision.
+  const latestQueue = await env.DB.prepare(
+    "SELECT MAX(id) AS max_id FROM sync_queue WHERE schedule_date = ?",
+  ).bind(scheduleDate).first();
+  const queueWatermark = Number(latestQueue?.max_id) || 0;
+
+  // Recheck after reading the counts. If a job was added while the summary was
+  // being assembled, its queue wake-up will run the next attempt after completion.
+  const unfinishedAfterRead = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? AND status IN ('pending', 'processing')",
+  ).bind(scheduleDate).first();
+  if (Number(unfinishedAfterRead?.count) > 0) return false;
+
+  const retryState = await env.DB.prepare(
+    "SELECT state_value FROM scheduler_state WHERE state_key = ?",
+  ).bind(retryKey).first();
+  const retryParts = String(retryState?.state_value || "").split(":");
+  const previousAttempts = Math.max(0, Number(retryParts[0]) || 0);
+  const retryAt = Math.max(0, Number(retryParts[1]) || 0);
+  if (retryAt > nowSeconds()) return false;
+
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   const lines = [
     "**日期：** " + scheduleDate,
@@ -571,10 +615,12 @@ async function maybeSendDailySyncSummary(env, scheduleDate) {
   ];
   if (total === 0) {
     lines.push("", "今天没有开启自动同步的仓库，定时任务已完成检查。");
-  } else if (counts.success === 0 && counts.conflict === 0 && counts.error === 0) {
+  } else if (counts.up_to_date === total) {
     lines.push("", "所有仓库均已是最新，没有发现需要同步的上游新提交。");
   } else if (counts.conflict > 0 || counts.error > 0) {
     lines.push("", "部分仓库需要关注，请查看管理页面中的同步记录。");
+  } else if (counts.skipped > 0) {
+    lines.push("", "有 " + counts.skipped + " 个自动同步任务被跳过，跳过的仓库无法确认是否为最新状态。");
   } else {
     lines.push("", "今日自动同步任务已全部完成。");
   }
@@ -582,19 +628,25 @@ async function maybeSendDailySyncSummary(env, scheduleDate) {
 
   try {
     const result = await sendServerChanNotification(env, {
-      title: "📊 Fork 自动同步日报：" + scheduleDate,
+      title: (isUpdate ? "📊 Fork 自动同步日报更新：" : "📊 Fork 自动同步日报：") + scheduleDate,
       desp: lines.join("\n\n"),
       tags: "Fork",
-      short: "每日自动同步总结 · " + scheduleDate,
+      short: (isUpdate ? "每日自动同步总结更新 · " : "每日自动同步总结 · ") + scheduleDate,
     });
     if (!result.ok) {
       throw new Error(result.message || "Server酱³ 未确认日报推送成功。");
     }
 
-    await saveSchedulerState(env, sentKey, new Date().toISOString());
+    await saveSchedulerState(
+      env,
+      sentKey,
+      new Date().toISOString() + "|" + queueWatermark,
+    );
     await env.DB.prepare("DELETE FROM scheduler_state WHERE state_key = ?").bind(retryKey).run();
     console.info("每日自动同步总结推送成功", {
       scheduleDate,
+      isUpdate,
+      queueWatermark,
       total,
       ...counts,
       httpStatus: result.httpStatus || null,
@@ -826,10 +878,28 @@ async function getNextQueueWakeTime(env, nowMs = Date.now()) {
 async function getNextDailySummaryRetryTime(env, nowMs = Date.now()) {
   if (!env.SC3_SENDKEY) return null;
   const retries = await env.DB.prepare(
-    "SELECT state_value FROM scheduler_state WHERE substr(state_key, 1, 20) = 'daily_summary_retry_'",
+    "SELECT state_key, state_value FROM scheduler_state WHERE substr(state_key, 1, 20) = 'daily_summary_retry_'",
   ).all();
   let nextRetryMs = null;
   for (const row of retries.results || []) {
+    const date = String(row.state_key || "").slice(20);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+
+    const sent = await env.DB.prepare(
+      "SELECT state_value FROM scheduler_state WHERE state_key = ?",
+    ).bind("daily_summary_sent_" + date).first();
+    if (sent && !await dailySummaryHasNewQueueItems(env, date, sent.state_value)) {
+      await env.DB.prepare("DELETE FROM scheduler_state WHERE state_key = ?").bind(row.state_key).run();
+      continue;
+    }
+
+    // Queue wake-ups already cover pending and leased jobs. Do not let an expired
+    // digest retry override the queue's real due time with a one-second alarm.
+    const unfinished = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM sync_queue WHERE schedule_date = ? AND status IN ('pending', 'processing')",
+    ).bind(date).first();
+    if (Number(unfinished?.count) > 0) continue;
+
     const retryAtSeconds = Number(String(row.state_value || "").split(":")[1]);
     if (!Number.isFinite(retryAtSeconds) || retryAtSeconds <= 0) continue;
     const retryAtMs = Math.max(nowMs + 1000, retryAtSeconds * 1000);
